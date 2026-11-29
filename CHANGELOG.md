@@ -4,6 +4,15 @@ Each release's section is what the app shows under "What's new" when it offers t
 update. Add a `## <version>` section here before pushing the version tag (see
 [docs/RELEASING.md](docs/RELEASING.md)); the release build stops if it is missing.
 
+## 2.1.2
+
+- **Sources: click a drive's row to add it.** Anywhere on a detected drive's row adds it as a source; click again to take it off. No need to aim for Use as source.
+- **Sources: pick the output destination from chips.** Each source still writes to its own drive. Click its Output destination line (or Change…) to show every drive as a chip: a chip writes the job to that drive's root, Choose folder… to a folder on one. Reset goes back to its own drive.
+- **No of cameras now counts cameras added later.** A camera added on the Cameras page after the first copy, or with Clips only from Sources on another day, now updates the schedule row's duration, clips and cameras from the drive.
+- **Event schedule: the Cam folders column is gone.** No of cameras, the count on the drive after the backup, is the only camera column; hover its header for what it means. The Cam folders numbers at the top still set up a new backup's folders.
+- **Rename backed-up folder to this row is safer.** A job folder or a whole drive is refused (choose the session folder inside it). Formal or Informal comes from the row, so a Formal session's insert clips always keep their card names, and an Informal row will not rename a folder laid out as Formal.
+- **H264 MM Backup: open the folders to check.** After the copy, Open the H264 folder and the card shows the output folder in one window and the HyperDeck card in another, as after a Formal or Informal backup.
+
 ## 2.1.1
 
 - **Help: the big picture** now starts with the Event schedule, which comes before every backup; the two drives can be SSDs or HDDs; and a new last step shows the archive: the ProRes drive's folders go to LTO tape, the H.265 drive's to an external HDD.

@@ -294,7 +294,8 @@ def m_apply_rename(p, _id):
 
 def m_plan_session_rename(p, _id):
     """Preview renaming a backed-up session folder to an event schedule row."""
-    return organize.plan_session_rename(p["session_path"], p["session_name"], p.get("job_name", ""))
+    return organize.plan_session_rename(p["session_path"], p["session_name"], p.get("job_name", ""),
+                                        p.get("kind", ""))
 
 
 def m_apply_session_rename(p, _id):

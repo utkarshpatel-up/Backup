@@ -879,6 +879,38 @@ function scheduleDurationOrder(targets) {
 }
 
 /**
+ * After a copy not started from a row — a camera added on the Cameras page
+ * after the first copy, or Clips only from the Sources page on another day:
+ * the rows of the sessions it filed take their duration, clips and cameras
+ * from the drive again. A ProRes or SSD-named drive is read first; the same
+ * session on the second drive is not read twice. Only rows numbered into the
+ * job folders this copy wrote to can change.
+ */
+async function scheduleRefreshFiled(plan) {
+  const lists = ((state.schedules && state.schedules.items) || []).filter((s) => s && Array.isArray(s.sessions) && !s.busy);
+  if (state.schedule && Array.isArray(state.schedule.sessions) && !lists.includes(state.schedule)) lists.push(state.schedule);
+  if (!lists.length) return 0;
+  const jobs = [...new Set(scheduleDurationOrder(plan.targets || []).map((t) => parentDir(t.session_path)).filter(Boolean))];
+  const seen = new Set();
+  let filled = 0;
+  for (const job of jobs) {
+    let res;
+    try { res = await call('schedule_scan', { root: job }); } catch (_) { continue; }
+    const id = (x) => `${x.project}|${x.tag || ''}|${x.number}`;
+    const fresh = (res.sessions || []).filter((x) => !seen.has(id(x)));
+    fresh.forEach((x) => seen.add(id(x)));
+    if (!fresh.length) continue;
+    for (const s of lists) {
+      for (const row of s.sessions) if (!row.flags) row.flags = {};
+      const n = SCHEDULE.applyScan(s.sessions, s.starts, fresh).filled;
+      if (n) { filled += n; s.saved = null; }
+    }
+  }
+  if (filled) { scheduleRemember(); if (state.view === 'schedule') render(); }
+  return filled;
+}
+
+/**
  * After a copy started from a schedule row: read the duration, clip and camera
  * counts back from the job folder(s) it filed into, the same way the drive scan
  * does, so the row is complete without a separate "Fill from drive". The row's
@@ -1012,7 +1044,7 @@ const SCHEDULE_HEAD = [['y', 'Year'], ['m', 'M'], ['d', 'D'], ['activity', 'Acti
   ['format', 'Format'], ['type', 'Satsang Type'], ['city', 'City'], ['state', 'State'], ['country', 'Country'],
   ['place', 'Place Detail'], ['session', 'Session'], ['events', 'Event Type'], ['topic', 'Topic/Description'],
   ['languages', 'Language'], ['duration', 'Duration'], ['clips', 'No of clips'], ['cameras', 'No of cameras'],
-  ['remarks', 'Remarks'], ['camPlan', 'Cam folders']];
+  ['remarks', 'Remarks']];
 
 /* ---------------------------------------------------- column widths */
 
@@ -1181,11 +1213,18 @@ function scheduleShownRows(nums, cities) {
 // The keys of the rows on screen, in their order (for redrawing just the changed ones).
 let scheduleShownKeys = [];
 
+// What a header means, where its name alone does not say (shown on hover).
+const SCHEDULE_HEAD_HINTS = {
+  cameras: 'No of cameras: how many camera folders on the drive hold clips. Read from the drive after each copy, so a camera added later counts too. Goes to Frappe.',
+  clips: 'No of clips: Formal — the masters; Informal — every clip. Read from the drive after each copy.',
+};
+
 /** A header that sorts its column when clicked: ▲ ascending, ▼ descending, then off. */
 function scheduleTh(key, label, cls = '') {
   const v = scheduleView();
   const mark = v.sort && v.sort.col === key ? (v.sort.dir === 'desc' ? ' ▼' : ' ▲') : '';
-  return `<th class="c-${key} ${cls} sch-sortable" data-sort="${key}" title="Click to sort by ${esc(label)}">${label}${mark}<span
+  const hint = SCHEDULE_HEAD_HINTS[key] ? `${SCHEDULE_HEAD_HINTS[key]}\n\n` : '';
+  return `<th class="c-${key} ${cls} sch-sortable" data-sort="${key}" title="${esc(hint)}Click to sort by ${esc(label)}">${label}${mark}<span
     class="col-grip" data-grip="${key}" title="Drag to widen or narrow · double-click for the default"></span></th>`;
 }
 
@@ -1282,9 +1321,6 @@ function scheduleTableParts(problems) {
       ${cell(row, 'clips', row.clips, { cls: 'w-small' })}
       ${cell(row, 'cameras', row.cameras, { cls: 'w-small' })}
       ${cell(row, 'remarks', row.remarks ?? '', { title: 'Frappe\'s Remark field' })}
-      ${cell(row, 'camPlan', row.camPlan ?? '', { cls: 'w-small',
-        placeholder: String(SCHEDULE.camsFor(row, s.defaults)),
-        title: 'Camera folders the backup creates (more can be added on the Cameras page)' })}
     </tr>`;
   });
   const ticked = s.sessions.filter((x) => x.include).length;
@@ -1728,7 +1764,7 @@ async function scheduleRenameFolderInner(key) {
   try {
     for (const p of paths) {
       plans.push(await call('plan_session_rename',
-        { session_path: p, session_name: plan.sessionName, job_name: plan.jobName }));
+        { session_path: p, session_name: plan.sessionName, job_name: plan.jobName, kind: plan.type }));
     }
   } catch (e) { toast(scheduleError(e), 'err'); return; }
   const changes = plans.filter((p) => p.folders.length || p.files.length);

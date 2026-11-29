@@ -292,7 +292,7 @@ def _formal_renames(session: Path, old_folder: str, new_folder: str) -> tuple[li
 
 
 def plan_session_rename(session_path: str, new_session: str,
-                        new_job: str = "") -> dict:
+                        new_job: str = "", kind: str = "") -> dict:
     """Preview renaming an already backed-up session folder to an event
     schedule row's name, without touching anything.
 
@@ -311,13 +311,28 @@ def plan_session_rename(session_path: str, new_session: str,
     if not session.is_dir():
         raise ValueError(f"“{session}” is not a folder.")
     old_name = session.name
+    # A job folder or a drive is not a session: renaming it as one would take
+    # every session's clips in it (#53).
+    if not old_name or session.parent == session:
+        raise ValueError(f"“{session}” is a whole drive. Choose the session folder.")
+    if PROJECT_DIR_RE.match(old_name):
+        raise ValueError(f"“{old_name}” is a job folder, holding the day's sessions. "
+                         "Choose the session folder inside it.")
     base = naming.session_base(naming.sanitize(new_session)) if str(new_session or "").strip() else ""
     if not base:
         raise ValueError("The row has no session name.")
     dur = naming.DUR_TOKEN_RE.search(old_name)
     new_name = naming.sanitize(" ".join([base, *([dur.group(0).strip()] if dur else [])]))
-    _, tag = structure._date_and_tag(old_name)
-    informal = tag is None
+    # Formal or Informal is the row's, not the old folder's: an old name without
+    # its M/E is still a Formal session, whose insert clips keep their names.
+    if str(kind or "").lower() in ("formal", "informal"):
+        informal = str(kind).lower() == "informal"
+    else:
+        informal = structure._date_and_tag(new_name)[1] is None
+    has_inserts = any(c.is_dir() and c.name.lower() in structure.CLIPS_ALIASES for c in session.iterdir())
+    if informal and has_inserts:
+        raise ValueError(f"“{old_name}” is laid out as a Formal session (it has Clips for Insert), "
+                         "but the row is Informal. Check the row or the folder — nothing renamed.")
     if informal:
         renames, kept = _informal_renames(session, new_name), 0
         count = _count_clip_files(str(session))

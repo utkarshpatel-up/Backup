@@ -167,6 +167,23 @@ async function editCopyRun() {
   render();
 }
 
+/**
+ * After the copy, as after a Formal or Informal backup (#54): the output folder
+ * in one window and the card's clip folder(s) in another, listed by Type.
+ */
+async function editCopyOpenFolders() {
+  const e = state.editCopy;
+  if (!e || !e.result) return;
+  const copied = (e.result.results || []).map((r) => r.src).filter(Boolean);
+  const cards = [...new Set((copied.length ? copied : editCopyChosen(e).map((i) => i.src)).map(parentDir))];
+  const groups = [[e.result.dest || e.dest], cards].filter((g) => g.length && g[0]);
+  const res = await window.api.openFolderGroups(groups, { sortByType: cards });
+  if (res.missing && res.missing.length) {
+    toast(`Opened ${res.opened.length} folder${res.opened.length === 1 ? '' : 's'}. `
+      + `${res.missing.length} not found; the card may be ejected.`, 'warn');
+  } else toast('Opened the H264 folder and the card.', 'ok');
+}
+
 function closeEditCopy() {
   if (state.busy) return;
   state.editCopy.open = false;
@@ -267,7 +284,11 @@ function renderEditCopyModal() {
     const r = e.result;
     resultHtml = `<div class="note ${r.ok ? 'ok' : 'warn'}"><b>${r.ok ? 'Done.' : 'Finished with problems.'}</b>
         ${r.copied} copied · ${r.verified} of ${r.results.length} checked (${r.verify === 'hash' ? 'checksum' : 'size'}).
-        ${r.errors.length ? `<ul style="margin:6px 0 0 16px;padding:0">${r.errors.slice(0, 20).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`;
+        ${r.errors.length ? `<ul style="margin:6px 0 0 16px;padding:0">${r.errors.slice(0, 20).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>
+      <div class="row" style="margin:0 0 12px">
+        <button class="primary" id="ecOpen" ${busy ? 'disabled' : ''}>📂 Open the H264 folder and the card</button>
+        <span class="hint" style="margin:0">to check the copy: the output folder in one window, the HyperDeck card in another</span>
+      </div>`;
   }
 
   const canRun = plan && plan.items.length && e.dest && !busy
@@ -302,6 +323,7 @@ function renderEditCopyModal() {
   $('ecSource')?.addEventListener('click', () => editCopyChooseSource());
   $('ecDest')?.addEventListener('click', editCopyChooseDest);
   $('ecRun')?.addEventListener('click', editCopyRun);
+  $('ecOpen')?.addEventListener('click', editCopyOpenFolders);
   $('ecCancel')?.addEventListener('click', () => { window.api.cancel(state.busy.id); toast('Cancelling after the current file…'); });
   $('ecHash')?.addEventListener('change', (ev) => { e.verify = ev.target.checked ? 'hash' : 'size'; });
   host.querySelectorAll('[data-ec-pick]').forEach((box) => box.addEventListener('change', () => {

@@ -764,3 +764,14 @@ button[aria-busy="true"]::after {
 .suggest-item span { color: var(--muted); font-size: 12px; }
 .suggest-item:hover { background: var(--panel-2); }
 .suggest-item.on { background: var(--accent-soft); color: var(--accent); }
+
+/* Sources: a detected drive's whole row adds or removes it (#51). */
+.source-card.pickable { cursor: pointer; }
+.source-card.pickable:hover { border-color: var(--accent); }
+.source-card.pickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Sources: the whole Output destination line opens the drive chips (#51). */
+.dest-row { margin: -4px 0 10px 48px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.dest-row:hover, .dest-row.open { border-color: var(--accent); }
+.dest-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dest-caret { color: var(--muted); font-size: 12px; }
+.dest-row.open + .dest-chips { margin-top: -6px !important; }

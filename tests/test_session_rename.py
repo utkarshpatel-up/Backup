@@ -114,3 +114,36 @@ def test_an_existing_target_stops_the_plan(tmp_path):
 
 def test_engine_methods_are_registered():
     assert "plan_session_rename" in server.METHODS and "apply_session_rename" in server.METHODS
+
+
+def test_a_job_folder_is_refused_not_renamed_as_a_session(tmp_path):
+    # #53: the job folder was picked; as a "session" every insert clip in it was lined up.
+    job = tmp_path / "3072 Dt-28 Nov 2026"
+    s = job / "Adalaj Soneri Satsang Aptavani-2 Parayan Dt-28-Nov-26"
+    touch(s / "Adalaj Soneri Satsang Aptavani-2 Parayan Dt-28-Nov-26 Dur-1h1m29s.mov")
+    for i in range(3):
+        touch(s / "Clips for Insert" / "Cam-01" / f"C000{i}.MP4")
+    with pytest.raises(ValueError, match="job folder"):
+        organize.plan_session_rename(str(job), "Adalaj Soneri Satsang Aptavani-2 Parayan E. Dt-28-Nov-26",
+                                     "3072 Dt-28 Nov 2026", "Formal")
+
+
+def test_the_row_decides_formal_even_when_the_old_name_lost_its_session_letter(tmp_path):
+    # The old folder has no "E.", but the row is Formal: insert clips keep their card names.
+    s = tmp_path / "3072 Dt-28 Nov 2026" / "Adalaj Soneri Satsang Parayan Dt-28-Nov-26 Dur-1h1m29s"
+    touch(s / "Adalaj Soneri Satsang Parayan Dt-28-Nov-26 Dur-1h1m29s.mov")
+    for i in range(3):
+        touch(s / "Clips for Insert" / "Cam-01" / f"C000{i}.MP4")
+    plan = organize.plan_session_rename(str(s), "Adalaj Soneri Satsang Aptavani-2 Parayan E. Dt-28-Nov-26",
+                                        "3072 Dt-28 Nov 2026", "Formal")
+    assert [os.path.basename(f["new_path"]) for f in plan["files"]] == [
+        "Adalaj Soneri Satsang Aptavani-2 Parayan E. Dt-28-Nov-26 Dur-1h1m29s.mov"]
+    assert plan["new_name"] == "Adalaj Soneri Satsang Aptavani-2 Parayan E. Dt-28-Nov-26 Dur-1h1m29s"
+    assert any("3 camera clip(s) keep their names" in n for n in plan["notes"])
+
+
+def test_an_informal_row_refuses_a_folder_laid_out_as_formal(tmp_path):
+    s = tmp_path / "2633 Dt-28 Nov 2026" / "Adalaj Sadhak Selection Dt-28-Nov-26"
+    touch(s / "Clips for Insert" / "Cam-01" / "C0001.MP4")
+    with pytest.raises(ValueError, match="laid out as a Formal session"):
+        organize.plan_session_rename(str(s), "Adalaj Sadhak Selection Dt-28-Nov-26", "2633 Dt-28 Nov 2026", "Informal")

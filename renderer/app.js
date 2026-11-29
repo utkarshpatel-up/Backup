@@ -853,7 +853,10 @@ function renderSources() {
 
   for (const v of state.volumes) {
     const added = state.sources.some((s) => s.path === v.path);
-    c.push(`<div class="source-card ${added ? 'selected' : ''}">
+    // The whole row adds or removes the drive, not just its button.
+    c.push(`<div class="source-card pickable ${added ? 'selected' : ''}" data-vol-add="${esc(v.path)}"
+      data-label="${esc(v.label)}" role="button" tabindex="0" aria-pressed="${added}"
+      title="${added ? 'Click to remove this drive' : 'Click to use this drive as a source'}">
       <div class="icon">💾</div>
       <div class="body">
         <div class="name">${esc(v.label)} ${v.note ? `<span class="badge">${esc(v.note)}</span>` : ''}</div>
@@ -862,8 +865,7 @@ function renderSources() {
           ${fmtBytes(v.total_bytes - v.free_bytes)} used of ${fmtBytes(v.total_bytes)} ·
           ${fmtBytes(v.free_bytes)} free</div>
       </div>
-      <button class="sm ${added ? 'danger' : 'primary'}" data-add="${esc(v.path)}"
-        data-label="${esc(v.label)}">${added ? 'Remove' : 'Use as source'}</button>
+      <button class="sm ${added ? 'danger' : 'primary'}" tabindex="-1">${added ? 'Remove' : 'Use as source'}</button>
     </div>`);
   }
   c.push(`</div>`);
@@ -909,14 +911,23 @@ function renderSources() {
         </div>
       </div>
       ${s.role === 'template' ? '' : `
-      <div class="row" style="margin:-4px 0 10px 48px">
+      <div class="row dest-row ${(state.destPicking || {})[s.path] ? 'open' : ''}" data-dest-open="${esc(s.path)}"
+        role="button" tabindex="0" aria-expanded="${!!(state.destPicking || {})[s.path]}"
+        title="Click to write this drive's copy somewhere else">
         <span class="hint" style="margin:0">Output destination</span>
         <span class="mono" style="flex:1;overflow:hidden;text-overflow:ellipsis;
           white-space:nowrap;color:${s.dest ? 'var(--text)' : 'var(--muted)'}">
           ${esc(s.dest || s.path)}${s.dest ? '' : '  (same as source; optional)'}</span>
-        <button class="sm" data-dest="${esc(s.path)}">Choose…</button>
         ${s.dest ? `<button class="sm ghost" data-dest-clear="${esc(s.path)}">Reset</button>` : ''}
-      </div>`}`);
+        <button class="sm" tabindex="-1">${(state.destPicking || {})[s.path] ? 'Close ▴' : 'Change… ▾'}</button>
+      </div>
+      ${(state.destPicking || {})[s.path] ? `<div class="row dest-chips" style="margin:-4px 0 12px 48px">
+        <span class="hint" style="margin:0">Write the job to the root of</span>
+        ${(state.volumes || []).map((v) => `<button class="sm ${pathKey(s.dest || s.path) === pathKey(v.path) ? 'primary' : ''}"
+          data-dest-drive="${esc(v.path)}" data-for="${esc(s.path)}" title="${esc(v.path)}">💾 ${esc(v.label)}</button>`).join('')}
+        <span class="hint" style="margin:0">or</span>
+        <button class="sm" data-dest="${esc(s.path)}">Choose folder…</button>
+      </div>` : ''}`}`);
     }
     if (state.assignment) {
       const a = state.assignment;
@@ -1012,21 +1023,27 @@ function wireSources() {
   $('btnSecondCopyOff')?.addEventListener('click', dropSecondCopy);
   $('btnVerifyCsv')?.addEventListener('click', () => openVerifyCsv());
 
-  document.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => {
-    // The button toggles: "Use as source" adds it, "Added" takes it back off.
-    const existing = state.sources.find((s) => s.path === b.dataset.add);
+  const toggleDrive = (b) => {
+    // The row toggles: a click adds the drive, another takes it back off.
+    const existing = state.sources.find((s) => s.path === b.dataset.volAdd);
     if (existing) {
       if (existing.role === 'template') {
         state.template = null;
         state.templates = [];
       }
-      state.sources = state.sources.filter((s) => s.path !== b.dataset.add);
+      state.sources = state.sources.filter((s) => s.path !== b.dataset.volAdd);
       state.plan = null; state.namingPreview = null;
       render();
     } else {
-      addSource(b.dataset.add, b.dataset.label, 'volume');
+      addSource(b.dataset.volAdd, b.dataset.label, 'volume');
     }
-  }));
+  };
+  document.querySelectorAll('[data-vol-add]').forEach((b) => {
+    b.addEventListener('click', () => toggleDrive(b));
+    b.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDrive(b); }
+    });
+  });
   document.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => {
     const gone = state.sources.find((s) => s.path === b.dataset.remove);
     if (gone && gone.role === 'template') dropTemplate();
@@ -1035,16 +1052,37 @@ function wireSources() {
     render();
   }));
 
+  // Output destination: its own drive unless changed. Change… shows the drives as
+  // chips (the job goes to that drive's root) and Choose folder… for a folder on one.
+  const setDest = (path, dest) => {
+    const src = state.sources.find((x) => x.path === path);
+    if (!src) return;
+    if (!dest || pathKey(dest) === pathKey(src.path)) delete src.dest; else src.dest = dest;
+    if (state.destPicking) delete state.destPicking[path];
+    state.plan = null; state.namingPreview = null; render();
+  };
+  const toggleDest = async (b) => {
+    const picking = state.destPicking || (state.destPicking = {});
+    if (picking[b.dataset.destOpen]) { delete picking[b.dataset.destOpen]; render(); return; }
+    picking[b.dataset.destOpen] = true;
+    try { const v = await call('list_volumes', {}); state.volumes = v.volumes || state.volumes; } catch (_) { /* the drives listed already */ }
+    render();
+  };
+  // The whole destination line opens the chips, like the drive rows above (#51).
+  document.querySelectorAll('[data-dest-open]').forEach((b) => {
+    b.addEventListener('click', (e) => { if (!e.target.closest('[data-dest-clear]')) toggleDest(b); });
+    b.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target === b) { e.preventDefault(); toggleDest(b); }
+    });
+  });
+  document.querySelectorAll('[data-dest-drive]').forEach((b) => b.addEventListener('click', () =>
+    setDest(b.dataset.for, b.dataset.destDrive)));
   document.querySelectorAll('[data-dest]').forEach((b) => b.addEventListener('click', async () => {
     const chosen = await window.api.pickFolder('Choose where this drive\u2019s session folder goes');
-    if (!chosen) return;
-    const src = state.sources.find((x) => x.path === b.dataset.dest);
-    if (src) { src.dest = chosen; state.plan = null; state.namingPreview = null; render(); }
+    if (chosen) setDest(b.dataset.dest, chosen);
   }));
-  document.querySelectorAll('[data-dest-clear]').forEach((b) => b.addEventListener('click', () => {
-    const src = state.sources.find((x) => x.path === b.dataset.destClear);
-    if (src) { delete src.dest; state.plan = null; state.namingPreview = null; render(); }
-  }));
+  document.querySelectorAll('[data-dest-clear]').forEach((b) => b.addEventListener('click', () =>
+    setDest(b.dataset.destClear, null)));
   document.querySelectorAll('[data-role]').forEach((b) => b.addEventListener('click', () => {
     const s = state.sources.find((x) => x.path === b.dataset.path);
     if (!s) return;
@@ -3655,7 +3693,11 @@ async function doRun() {
       state.mastersFiled = true;
       for (const t of p.targets) state.filedSessions[filedKeyFor(t.source_root)] = t.session_path;
       // Started from an event schedule row: read its duration back into the row.
+      const fromRow = !!state.scheduleRun;
       await scheduleAfterRun(p);
+      // Not started from a row (a camera added after the first copy, Clips only
+      // from Sources): the rows of the sessions it filed are read again (#52).
+      if (!fromRow && typeof scheduleRefreshFiled === 'function') await scheduleRefreshFiled(p);
       // Clips that landed are done. Drop them from the pool and the assignment so
       // a later card swap does not try to re-plan them from a now-ejected card.
       const filed = new Set((r.items || [])

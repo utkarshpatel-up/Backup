@@ -4,6 +4,11 @@ Each release's section is what the app shows under "What's new" when it offers t
 update. Add a `## <version>` section here before pushing the version tag (see
 [docs/RELEASING.md](docs/RELEASING.md)); the release build stops if it is missing.
 
+## 2.1.1
+
+- **Help: the big picture** now starts with the Event schedule, which comes before every backup; the two drives can be SSDs or HDDs; and a new last step shows the archive: the ProRes drive's folders go to LTO tape, the H.265 drive's to an external HDD.
+- **Help: Reading the names** is in three parts: what Formal and Informal share (the Raw Video ID, and the job folder: one per day, in two number series), then Formal, then Informal — with the Informal session folder, and clips in a Cam-NN folder or straight in the session folder.
+
 ## 2.1.0
 
 - **New Help page** (? Help in the sidebar) for anyone new to the team's backup scheme, drawn rather than written out:

@@ -664,7 +664,7 @@ button[aria-busy="true"]::after {
 .help-subtitle { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
 .help-col-title { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
 /* The big picture: four columns joined by arrows. */
-.help-flow { display: grid; grid-template-columns: 1.25fr auto 1fr auto 1fr auto 1fr; gap: 10px; align-items: center; }
+.help-flow { display: grid; grid-template-columns: .8fr auto 1.25fr auto 1fr auto 1fr auto 1fr auto .8fr; gap: 10px; align-items: center; }
 .help-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; align-self: stretch; }
 .help-flow-arrow { color: var(--accent); font-size: 20px; font-weight: 700; }
 .help-node {
@@ -688,6 +688,12 @@ button[aria-busy="true"]::after {
 .help-type li { margin: 0 0 5px; line-height: 1.45; }
 .help-type-layout { font-size: 12px; line-height: 1.7; padding: 8px 10px; border-radius: 8px; background: var(--panel-2, var(--bg)); }
 /* Reading the names: each part coloured, its meaning underneath. */
+.help-name-part { border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: var(--radius); padding: 10px 14px 4px; margin-top: 12px; }
+.help-name-part.formal { border-left-color: var(--accent); }
+.help-name-part.informal { border-left-color: var(--ok); }
+.help-name-part-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-bottom: 8px; font-size: 14px; }
+.help-name-part-n { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--panel-2, var(--bg)); font-weight: 700; font-size: 12px; }
 .help-anatomy { padding: 12px 0; border-top: 1px dashed var(--line); }
 .help-anatomy:first-child { border-top: 0; padding-top: 0; }
 .help-anatomy-title { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }

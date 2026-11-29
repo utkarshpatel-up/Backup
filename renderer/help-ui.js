@@ -28,6 +28,9 @@ function helpPictureHtml() {
   const col = (title, body) => `<div class="help-col"><div class="help-col-title">${esc(title)}</div>${body}</div>`;
   const arrow = '<div class="help-flow-arrow" aria-hidden="true">➜</div>';
   return `<div class="help-flow">
+    ${col('Before the event', `
+      ${node('≡', 'Event schedule', 'read first: the day\'s sessions, numbered — each gets its folder and Raw Video ID. Every backup starts from its row.', 'mark')}`)}
+    ${arrow}
     ${col('At the event', `
       <div class="help-group"><div class="help-group-title">🎛 Video mixer — the programme (Formal)</div>
         ${node('💾', 'ProRes recorder', 'records the master onto an SSD, e.g. SSD-10', 'prores')}
@@ -37,17 +40,20 @@ function helpPictureHtml() {
       ${node('🎙', 'Audio recorder · drone', 'cards too, filed as Cam-NN (Audio) / (Drone)')}`)}
     ${arrow}
     ${col('AV Backup', `
-      ${node('≡', 'Event schedule', 'the day\'s sessions, numbered: each gets its folder and Raw Video ID', 'mark')}
       ${node('1–5', 'Backup', 'Sources → Folder → Cameras → Copy → Verify, started from the session\'s row', 'mark')}
       ${node('📼', 'H264 MM Backup', 'the HyperDeck card, on its own, at the start or end of the day', 'mark')}`)}
     ${arrow}
     ${col('Kept on', `
-      ${node('💾', 'Two SSDs, identical', 'each holds the whole session: its own master plus every camera clip', 'prores')}
+      ${node('💾', 'Two drives, identical (SSD or HDD)', 'each holds the whole session: its own master plus every camera clip', 'prores')}
       ${node('🗄', 'H264 folder', 'on the server, for the multimedia team to edit from')}`)}
     ${arrow}
     ${col('On record', `
       ${node('▤', 'Report', 'every session on record plus the schedules\' rows', 'mark')}
       ${node('⇪', 'Frappe', 'Save as Excel, then import: the Raw Video Data Report')}`)}
+    ${arrow}
+    ${col('Archived', `
+      ${node('🗃', 'LTO tape', 'the ProRes drive\'s folders', 'prores')}
+      ${node('💾', 'External HDD', 'the H.265 drive\'s folders', 'h265')}`)}
   </div>`;
 }
 
@@ -97,25 +103,41 @@ function helpAnatomy(title, parts, note) {
 }
 
 function helpNamesHtml() {
+  // Three parts: the names both types share, then Formal's, then Informal's.
+  const part = (n, title, lead, body, cls) => `<div class="help-name-part ${cls}">
+    <div class="help-name-part-head"><span class="help-name-part-n">${n}</span><b>${esc(title)}</b>
+      <span class="hint" style="margin:0">${esc(lead)}</span></div>${body}</div>`;
   return `
-    ${helpAnatomy('Raw Video ID — one per session, on the schedule, the report and in Frappe', [
-      ['DD', 'author', 1], ['-', '', 0], ['F', 'F Formal · I Informal', 2], ['-', '', 0], ['4K', 'format: HD or 4K', 3], ['-', '', 0],
-      ['3068', 'folder number', 4], ['-', '', 0], ['E', 'session: M / E, or 1, 2, 3', 5]])}
-    ${helpAnatomy('Job folder — one per folder number', [
-      ['3068', 'folder number', 4], [' Dt-21 Nov 2026', 'the day', 6]])}
-    ${helpAnatomy('Session folder — inside the job folder', [
-      ['02', 'place in the job folder', 7], [' Anand', 'city', 1], [' JJ', 'event', 2], [' General Satsang', 'topic', 3],
-      [' E.', 'session', 5], [' Dt-21-Nov-26', 'date', 6], [' Dur-1h42m', 'all masters together', 8], [' Clips-04', 'number of masters', 4]],
-      'The place number is left off when the session is alone in its job folder. Events are written short: JJ Janma Jayanti, GP Guru Purnima, PP Pran Pratishtha. Dur- and Clips- are added by the backup once every file has landed; an Informal folder carries only Clips-, its number of clips.')}
-    ${helpAnatomy('Formal master — in the session folder', [
-      ['Anand JJ General Satsang E. Dt-21-Nov-26', 'the folder\'s name, without its place number', 3],
-      [' Dur-46m40s', 'this clip\'s length', 8], [' Clip-03', 'its place among the masters', 4], ['.MOV', '', 0]],
-      'An entry or exit clip has the topic swapped: Anand JJ Pujyashree\'s Entry E. Dt-21-Nov-26 Dur-1m18s Clip-01.MOV')}
-    ${helpAnatomy('Informal clip — in its camera folder', [
-      ['Cam-01', 'camera', 5], [' Anand JJ Darshan', 'the session\'s event name', 3], [' Clip-001', 'order recorded, per camera', 4], ['.MP4', '', 0]],
-      'With one camera there is no Cam- in front. A session\'s only clip has no Clip- number.')}
-    ${helpAnatomy('H264 MM file — in the H264 folder', [
-      ['3068', 'folder number', 4], [' Anand JJ General Satsang E. Dt-21-Nov-26 Dur-46m40s Clip-03', 'named like the master', 3], ['.mp4', '', 0]])}`;
+    ${part(1, 'Both Formal and Informal', 'the ID and the job folder are built the same way', `
+      ${helpAnatomy('Raw Video ID — one per session, on the schedule, the report and in Frappe', [
+        ['DD', 'author', 1], ['-', '', 0], ['F', 'F Formal · I Informal', 2], ['-', '', 0], ['4K', 'format: HD or 4K', 3], ['-', '', 0],
+        ['3068', 'folder number', 4], ['-', '', 0], ['E', 'session: M / E, or 1, 2, 3', 5]],
+        'Informal: DD-I-HD-2629-1')}
+      ${helpAnatomy('Job folder — one per day', [
+        ['3068', 'folder number', 4], [' Dt-21 Nov 2026', 'the day', 6]],
+        'Every day gets one job folder, holding all of that day\'s sessions. Formal and Informal are built the same way, in two separate number series: Formal 3066, 3067, 3068 … and Informal 2627, 2628, 2629 … — so a day with both has two job folders, e.g. 3068 Dt-21 Nov 2026 and 2629 Dt-21 Nov 2026.')}`, 'both')}
+    ${part(2, 'Formal', 'mixer master on two drives, cameras as Clips for Insert', `
+      ${helpAnatomy('Session folder — inside the job folder', [
+        ['02', 'place in the job folder', 7], [' Anand', 'city', 1], [' JJ', 'event', 2], [' General Satsang', 'topic', 3],
+        [' E.', 'session', 5], [' Dt-21-Nov-26', 'date', 6], [' Dur-1h42m', 'all masters together', 8], [' Clips-04', 'number of masters', 4]],
+        'The place number is left off when the session is alone in its job folder. Events are written short: JJ Janma Jayanti, GP Guru Purnima, PP Pran Pratishtha. Dur- and Clips- are added by the backup once every file has landed.')}
+      ${helpAnatomy('Master — in the session folder', [
+        ['Anand JJ General Satsang E. Dt-21-Nov-26', 'the folder\'s name, without its place number', 3],
+        [' Dur-46m40s', 'this clip\'s length', 8], [' Clip-03', 'its place among the masters', 4], ['.MOV', '', 0]],
+        'An entry or exit clip has the topic swapped: Anand JJ Pujyashree\'s Entry E. Dt-21-Nov-26 Dur-1m18s Clip-01.MOV. Camera clips in Clips for Insert / Cam-NN keep their card names.')}
+      ${helpAnatomy('H264 MM file — in the H264 folder', [
+        ['3068', 'folder number', 4], [' Anand JJ General Satsang E. Dt-21-Nov-26 Dur-46m40s Clip-03', 'named like the master', 3], ['.mp4', '', 0]])}`, 'formal')}
+    ${part(3, 'Informal', 'cameras only: every clip renamed after the session', `
+      ${helpAnatomy('Session folder — inside the job folder: the same layout as Formal, without the M/E and the Dur-', [
+        ['02', 'place in the job folder', 7], [' Anand', 'city', 1], [' JJ', 'event', 2], [' Darshan', 'topic', 3],
+        [' Dt-22-Nov-26', 'date', 6], [' Clips-05', 'number of clips, all cameras', 4]],
+        'The place number is the session\'s number in the day (1, 2, 3), left off when it is alone in its job folder.')}
+      ${helpAnatomy('Clip — several cameras: in its Cam-NN folder', [
+        ['Cam-01', 'camera', 5], [' Anand JJ Darshan', 'the session\'s event name', 3], [' Clip-001', 'order recorded, per camera', 4], ['.MP4', '', 0]],
+        'Session / Cam-01 / Cam-01 Anand JJ Darshan Clip-001.MP4 — a recorder or drone gets Cam-02 (Audio), Cam-03 (Drone).')}
+      ${helpAnatomy('Clip — one camera: in the session folder itself (Root)', [
+        ['Anand JJ Darshan', 'the session\'s event name', 3], [' Clip-001', 'order recorded', 4], ['.MP4', '', 0]],
+        'Session / Anand JJ Darshan Clip-001.MP4 — no Cam- folder and no Cam- in front. A session\'s only clip has no Clip- number.')}`, 'informal')}`;
 }
 
 /* ------------------------------------------------ where the files go */

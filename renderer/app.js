@@ -793,13 +793,22 @@ function renderSources() {
       </div>`}
       <div class="field" style="margin-top:14px">
         <span>Output directory</span>
-        <div class="row">
+        <div class="row dest-row ${state.informalDestPicking ? 'open' : ''}" id="informalDestRow" role="button" tabindex="0"
+          aria-expanded="${!!state.informalDestPicking}" title="Click to choose where the arranged session is written"
+          style="margin:0">
           <span class="mono" style="flex:1;overflow:hidden;text-overflow:ellipsis;
             white-space:nowrap;color:${state.informalDest ? 'var(--text)' : 'var(--muted)'}">
             ${state.informalDest ? esc(state.informalDest) : 'Choose where the arranged session will be written'}</span>
-          <button class="sm ${state.informalDest ? '' : 'primary'}" id="btnInformalDest">Choose…</button>
           ${state.informalDest ? '<button class="sm ghost" id="btnInformalDestClear">Reset</button>' : ''}
+          <button class="sm ${state.informalDest || state.informalDestPicking ? '' : 'primary'}" tabindex="-1">${state.informalDestPicking ? 'Close ▴' : 'Choose… ▾'}</button>
         </div>
+        ${state.informalDestPicking ? `<div class="row dest-chips" style="margin:8px 0 0">
+          <span class="hint" style="margin:0">Write the session to the root of</span>
+          ${(state.volumes || []).map((v) => `<button class="sm ${state.informalDest && pathKey(state.informalDest) === pathKey(v.path) ? 'primary' : ''}"
+            data-informal-drive="${esc(v.path)}" title="${esc(v.path)}">💾 ${esc(v.label)}</button>`).join('')}
+          <span class="hint" style="margin:0">or</span>
+          <button class="sm" id="btnInformalDest">Choose folder…</button>
+        </div>` : ''}
       </div>
       ${state.template && state.informalDest
         ? '<div class="note ok" style="margin-top:14px"><b>Ready.</b> Continue to choose the session; import the SD cards on Page 3.</div>'
@@ -808,7 +817,7 @@ function renderSources() {
 
     c.push(clipsOnlyCardHtml());
 
-    c.push(`<div class="card" id="renameDrop">
+    c.push(`<div class="card pick-card" id="renameDrop" role="button" tabindex="0" title="Click anywhere to choose the drive or folder to rename">
       <h3>Rename &amp; fix clip counts</h3>
       <p class="hint">A standalone cleanup for footage that is <b>already filed</b>. Point it at a
         drive or folder holding informal sessions and it renames raw camera clips to
@@ -816,18 +825,18 @@ function renderSources() {
         <span class="mono">Clips-NN</span> count to match the real number of clips inside. You
         preview every change before anything is written.</p>
       <div class="row">
-        <button class="sm primary" id="btnRenameTool">Choose folder to rename…</button>
+        <button class="sm primary" id="btnRenameTool" tabindex="-1">Choose folder to rename…</button>
         <span class="hint" style="margin:0">or drop a folder on this card. Works independently
           of the backup steps above.</span>
       </div>
     </div>`);
 
-    c.push(`<div class="card">
+    c.push(`<div class="card pick-card" id="verifyCard" role="button" tabindex="0" title="Click anywhere to choose the drive or folder to compare">
       <h3>Compare a drive to the duration list</h3>
       <p class="hint">Export the duration/clip list from Frappe (CSV or Excel), then compare it
         against a drive here — fully offline. Each session is flagged on-drive-only, in-CSV-only, or a duration/clip mismatch.</p>
       <div class="row">
-        <button class="sm" id="btnVerifyCsv">Compare a folder to a CSV/Excel…</button>
+        <button class="sm" id="btnVerifyCsv" tabindex="-1">Compare a folder to a CSV/Excel…</button>
       </div>
     </div>`);
     return c.join('');
@@ -994,13 +1003,30 @@ function wireSources() {
   });
   $('btnAddZip')?.addEventListener('click', addZipSource);
   $('btnClassify')?.addEventListener('click', classifySources);
-  $('btnInformalDest')?.addEventListener('click', async () => {
-    const chosen = await window.api.pickFolder('Choose the informal backup output directory');
-    if (!chosen) return;
+  // Output directory: the whole line (or Choose…) shows the drives as chips —
+  // a chip writes the session to that drive's root — and Choose folder… (#51).
+  const setInformalDest = (chosen) => {
     state.informalDest = chosen;
+    state.informalDestPicking = false;
     state.plan = null; state.namingPreview = null;
     state.runResult = null;
     render();
+  };
+  const toggleInformalDest = async () => {
+    state.informalDestPicking = !state.informalDestPicking;
+    if (state.informalDestPicking) {
+      try { const v = await call('list_volumes', {}); state.volumes = v.volumes || state.volumes; } catch (_) { /* the drives listed already */ }
+    }
+    render();
+  };
+  $('informalDestRow')?.addEventListener('click', (e) => { if (!e.target.closest('#btnInformalDestClear')) toggleInformalDest(); });
+  $('informalDestRow')?.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); toggleInformalDest(); }
+  });
+  document.querySelectorAll('[data-informal-drive]').forEach((b) => b.addEventListener('click', () => setInformalDest(b.dataset.informalDrive)));
+  $('btnInformalDest')?.addEventListener('click', async () => {
+    const chosen = await window.api.pickFolder('Choose the informal backup output directory');
+    if (chosen) setInformalDest(chosen);
   });
   $('btnInformalDestClear')?.addEventListener('click', () => {
     state.informalDest = '';
@@ -1014,14 +1040,24 @@ function wireSources() {
     state.plan = null; state.namingPreview = null;
     render();
   });
-  $('btnRenameTool')?.addEventListener('click', () => openRenameTool());
+  // Rename & fix / Compare to the duration list: a click anywhere on the card (its
+  // button included) opens the folder window. Selecting its text does not.
+  const pickCard = (el, open) => {
+    if (!el) return;
+    el.addEventListener('click', () => { if (!String(window.getSelection?.() || '').trim()) open(); });
+    el.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target === el) { e.preventDefault(); open(); }
+    });
+  };
+  pickCard($('renameDrop'), () => openRenameTool());
+  pickCard($('verifyCard'), () => openVerifyCsv());
   makeFolderDropTarget($('renameDrop'), (folder) => openRenameTool(folder));
   $('btnClipsOnly')?.addEventListener('click', enterClipsOnly);
   $('btnClipsOnlyExit')?.addEventListener('click', exitClipsOnly);
-  $('btnEditCopy')?.addEventListener('click', () => openEditCopy());
+  $('btnEditCopy')?.addEventListener('click', () => openEditCopyFromSources());
   $('btnSecondCopy')?.addEventListener('click', addSecondCopy);
   $('btnSecondCopyOff')?.addEventListener('click', dropSecondCopy);
-  $('btnVerifyCsv')?.addEventListener('click', () => openVerifyCsv());
+
 
   const toggleDrive = (b) => {
     // The row toggles: a click adds the drive, another takes it back off.
@@ -4407,8 +4443,8 @@ function renderRenameModal() {
 // result is a side-by-side, colour-coded comparison plus a report CSV — the
 // same highlighting the standalone vidcount template produces.
 
-async function openVerifyCsv() {
-  const root = await window.api.pickFolder(
+async function openVerifyCsv(drive) {
+  const root = drive || await window.api.pickFolder(
     'Choose the drive or folder holding the sessions to verify');
   if (!root) return;
   const csv = await window.api.pickCsv();

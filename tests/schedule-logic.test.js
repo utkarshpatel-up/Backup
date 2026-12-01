@@ -631,3 +631,34 @@ test('Gurupurnima, Janma Jayanti and Pranpratishtha are written short in folder 
   assert.equal(S.sessionFolderName(formal({ events: ['Diwali'], topic: 'General Satsang' }), 'E', 0),
     'Adalaj Diwali General Satsang E. Dt-21-Jul-26');
 });
+
+test('the four backup columns are read from Frappe, saved in both sheets, and compared only once the schedule fills them', () => {
+  const head = ['Raw Video Id', 'Folder', 'Satsang Type', 'Session', 'Full Date', 'Duration', 'Remarks',
+    'Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup'];
+  const [rec] = S.parseReport([head, ['DD-F-HD-3040-M', '3040', 'Formal', 'M', '2026-11-10', '01:30:20', '',
+    'DD MASTER SSD - 123', 'DD MASTER - 113', 'DD MASTER HDD - 057', '']], []);
+  assert.deepEqual([rec.backupVatsalya, rec.backupAmba, rec.backupHdd, rec.backupDr],
+    ['DD MASTER SSD - 123', 'DD MASTER - 113', 'DD MASTER HDD - 057', undefined]);
+
+  const sheet = S.reportSheet([rec]);
+  assert.deepEqual(sheet.columns.slice(-4), ['Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup']);
+  assert.deepEqual(sheet.rows[0].slice(-4), ['DD MASTER SSD - 123', 'DD MASTER - 113', 'DD MASTER HDD - 057', '']);
+  assert.deepEqual(S.COLUMNS.slice(-4), ['Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup']);
+
+  // A schedule row not archived yet: its empty backup cells are not a difference from Frappe.
+  const sched = { ...rec, source: 'schedule', backupVatsalya: '', backupAmba: '', backupHdd: '', backupDr: '' };
+  assert.deepEqual(S.reportDiff(sched, rec), []);
+  // Typed in at archive time, a different drive is a difference to upload.
+  assert.deepEqual(S.reportDiff({ ...sched, backupHdd: 'Sankul-7' }, rec), ['backupHdd']);
+  assert.deepEqual(S.reportDiff({ ...sched, backupDr: 'LTO-12' }, rec), ['backupDr']);
+});
+
+test('the schedule sheet writes a row\'s backup drives at the end of its first line', () => {
+  const s = { key: 1, include: true, type: 'Formal', date: '2026-11-21', session: 'E', folder: 3068, format: 'HD', author: 'DD',
+    topic: 'General Satsang', city: 'Anand', events: ['Janma Jayanti'], languages: ['Gujarati', 'Hindi'], flags: {},
+    backupVatsalya: 'DD MASTER SSD - 123', backupHdd: 'DD MASTER HDD - 057' };
+  const rows = S.sheetRows([s], { formal: 3068 }, []);
+  assert.equal(rows[0].length, S.COLUMNS.length);
+  assert.deepEqual(rows[0].slice(-4), ['DD MASTER SSD - 123', '', 'DD MASTER HDD - 057', '']);
+  assert.ok(rows[1].slice(-4).every((v) => v === ''), 'a continuation line carries only its event/language');
+});

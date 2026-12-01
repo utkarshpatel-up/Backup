@@ -26,17 +26,23 @@ function editCopyCleanName(name) {
   return selectionRules.cleanSessionName ? selectionRules.cleanSessionName(base).name : base;
 }
 
+/**
+ * The window, from either door — the Event schedule's right-click or the Sources
+ * button. The name is never last time's: it is the preset's (a schedule row),
+ * else the imported structure's, else empty to be chosen. The card, the output
+ * folder and the checksum choice are kept from last time: they rarely change in a day.
+ */
 async function openEditCopy(preset = {}) {
   const settings = await window.api.getSettings().catch(() => ({}));
   const prev = state.editCopy || {};
   state.editCopy = {
     open: true,
-    from: preset.from || prev.from || '',
-    fromLabel: preset.fromLabel || prev.fromLabel || '',
-    sessions: preset.sessions || prev.sessions || [],
+    from: preset.from || '',
+    fromLabel: preset.fromLabel || '',
+    sessions: preset.sessions || [],
     pick: 0,
-    jobNumber: preset.jobNumber ?? prev.jobNumber ?? '',
-    sessionName: preset.sessionName ?? prev.sessionName ?? '',
+    jobNumber: preset.jobNumber ?? '',
+    sessionName: preset.sessionName ?? '',
     note: preset.note || '',
     source: prev.source || '',
     dest: prev.dest || settings.editCopyDest || '',
@@ -45,7 +51,7 @@ async function openEditCopy(preset = {}) {
     plan: null, result: null, error: null,
   };
   // An imported structure in this backup: offer its sessions without a second import.
-  if (!preset.from && !state.editCopy.from && state.templates && state.templates.length) {
+  if (!preset.from && !preset.noStructure && state.templates && state.templates.length) {
     editCopyUseSessions(state.templates, 'Imported structure', 'zip');
   }
   render();
@@ -109,8 +115,13 @@ async function editCopyChooseSource(path) {
 
 async function editCopyChooseDest() {
   const chosen = await window.api.pickFolder('Choose the output folder for the H.264 files (server, HDD or SSD)');
-  if (!chosen) return;
+  if (chosen) await editCopySetDest(chosen);
+}
+
+/** The output folder: a folder picked, or a drive's root from its chip. Remembered for next time. */
+async function editCopySetDest(chosen) {
   state.editCopy.dest = chosen;
+  state.editCopy.destPicking = false;
   window.api.setSettings({ editCopyDest: chosen }).catch(() => {});
   await editCopyPreview();
 }
@@ -254,11 +265,18 @@ function renderEditCopyModal() {
   const destCard = `<div class="card">
       <h3>3 · Output folder</h3>
       <p class="hint">Only the files are written here, with no job or session folders: a server folder, or a single HDD or SSD.</p>
-      <div class="row">
+      <div class="row dest-row ${e.destPicking ? 'open' : ''}" id="ecDestRow" role="button" tabindex="0" style="margin:0"
+        aria-expanded="${!!e.destPicking}" title="Click to choose the output folder">
         <span class="mono" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${e.dest ? 'var(--text)' : 'var(--muted)'}">
           ${e.dest ? esc(e.dest) : 'Not chosen yet'}</span>
-        <button class="sm ${e.dest ? '' : 'primary'}" id="ecDest" ${busy ? 'disabled' : ''}>Choose…</button>
+        <button class="sm ${e.dest || e.destPicking ? '' : 'primary'}" tabindex="-1" ${busy ? 'disabled' : ''}>${e.destPicking ? 'Close ▴' : 'Choose… ▾'}</button>
       </div>
+      ${e.destPicking && !busy ? `<div class="row dest-chips" style="margin:8px 0 0">
+        <button class="sm primary" id="ecDest">Choose folder…</button>
+        <span class="hint" style="margin:0">usually on the server — or the root of</span>
+        ${(state.volumes || []).map((v) => `<button class="sm ${e.dest && pathKey(e.dest) === pathKey(v.path) ? 'primary' : ''}"
+          data-ec-dest="${esc(v.path)}" title="${esc(v.path)}">💾 ${esc(v.label)}</button>`).join('')}
+      </div>` : ''}
       <label class="row" style="gap:8px;margin-top:10px;cursor:pointer">
         <input type="checkbox" id="ecHash" style="width:auto" ${e.verify === 'hash' ? 'checked' : ''} ${busy ? 'disabled' : ''} />
         <span>Check every file by checksum after copying (slower; size is always checked)</span></label>
@@ -322,6 +340,20 @@ function renderEditCopyModal() {
   $('ecFolder')?.addEventListener('click', editCopyUseFolder);
   $('ecSource')?.addEventListener('click', () => editCopyChooseSource());
   $('ecDest')?.addEventListener('click', editCopyChooseDest);
+  // The output line (or Choose…) opens Choose folder… and the drives as chips.
+  const toggleDest = async () => {
+    if (busy) return;
+    e.destPicking = !e.destPicking;
+    if (e.destPicking) {
+      try { const v = await call('list_volumes', {}); state.volumes = v.volumes || state.volumes; } catch (_) { /* the drives listed already */ }
+    }
+    render();
+  };
+  $('ecDestRow')?.addEventListener('click', toggleDest);
+  $('ecDestRow')?.addEventListener('keydown', (ev) => {
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target === ev.currentTarget) { ev.preventDefault(); toggleDest(); }
+  });
+  host.querySelectorAll('[data-ec-dest]').forEach((b) => b.addEventListener('click', () => editCopySetDest(b.dataset.ecDest)));
   $('ecRun')?.addEventListener('click', editCopyRun);
   $('ecOpen')?.addEventListener('click', editCopyOpenFolders);
   $('ecCancel')?.addEventListener('click', () => { window.api.cancel(state.busy.id); toast('Cancelling after the current file…'); });
@@ -349,6 +381,28 @@ function renderEditCopyModal() {
 }
 
 /** The card under "Only camera clips" on the Formal Sources page. */
+/**
+ * The Sources button: the same window as the Event schedule's right-click. When
+ * the backup set up now was started from a schedule row, that row names it —
+ * with the same label, folder-number warning and checks; otherwise the imported
+ * structure does, or nothing until a name is chosen.
+ */
+async function openEditCopyFromSources() {
+  const run = state.scheduleRun;
+  if (run && typeof scheduleEditCopyPreset === 'function') {
+    const s = ((state.schedules && state.schedules.items) || []).find((x) => x.id === run.scheduleId) || state.schedule;
+    const row = s && typeof scheduleFind === 'function' ? scheduleFind(run.key, s) : null;
+    if (row) {
+      const preset = scheduleEditCopyPreset(row, s);
+      if (preset === false) return;            // refused, with its reason shown (red cells)
+      if (preset) return openEditCopy(preset);
+      // An Informal backup is set up: its structure is not the HyperDeck's session.
+      if (row.type === 'Informal') return openEditCopy({ noStructure: true });
+    }
+  }
+  return openEditCopy();
+}
+
 function editCopyCardHtml() {
   return `<div class="card">
     <h3>H264 MM Backup</h3>

@@ -128,7 +128,7 @@ def test_xlsx_has_master_header_real_dates_and_continuation_rows(tmp_path):
         assert 's="2"' in sheet
         # The stated size lets Frappe's Data Import (openpyxl read-only) pad the short
         # continuation row to all 16 columns instead of refusing it.
-        assert '<dimension ref="A1:P3"/>' in sheet
+        assert '<dimension ref="A1:T3"/>' in sheet
         # Shown the Indian way, dd/mm/yyyy.
         assert 'formatCode="dd/mm/yyyy"' in z.read("xl/styles.xml").decode()
 

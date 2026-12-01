@@ -16,6 +16,8 @@
 
 const SCHEDULE = window.VIngestSchedule;
 const SCHEDULE_VOCAB = window.VIngestScheduleVocab || {};
+// The four archive columns (Vatsalya, Amba Video, HDD, Disaster Recovery Backup), read once.
+const SCHEDULE_BACKUPS = (SCHEDULE && SCHEDULE.BACKUP_COLUMNS) || [];
 const SCHEDULE_PICTURES = ['png', 'jpg', 'jpeg'];
 const SCHEDULE_TABLES = ['docx', 'xlsx', 'xlsm', 'csv'];
 const SCHEDULE_DEFAULTS = { author: 'DD', format: 'HD', camsFormal: 3, camsInformal: 1 };
@@ -439,6 +441,7 @@ function scheduleAddRow(key) {
   copy.topic = '';
   copy.title = ''; copy.subtitle = ''; copy.placeText = ''; copy.source = 'Unplanned — added by hand';
   copy.duration = ''; copy.clips = ''; copy.cameras = ''; delete copy.remarks; copy.backedUp = null;
+  for (const [k] of SCHEDULE_BACKUPS) delete copy[k];   // a new session is not archived yet
   copy.sharedFolder = copy.folder != null;  // its folder only holds while it stays on this day
   copy.flags = {
     session: 'Unplanned session — numbered in order for you; type M/E only if this is wrong.',
@@ -610,13 +613,15 @@ const hardOf = (problems) => Object.values(problems || {}).filter((p) => p.hard)
 /** Red problems that stop a backup starting — all but the duration, which the backup supplies. */
 const blocksStart = (problems) => hardOf(problems).filter((p) => !p.after);
 
-async function scheduleFillFromDrive() {
-  return typeof syncOperation === 'function' ? syncOperation(() => scheduleFillFromDriveInner()) : scheduleFillFromDriveInner();
+/** Fill durations from drive…: a drive chip reads that whole drive; Choose folder… asks for one. */
+async function scheduleFillFromDrive(drive) {
+  state.schFillPicking = false;
+  return typeof syncOperation === 'function' ? syncOperation(() => scheduleFillFromDriveInner(drive)) : scheduleFillFromDriveInner(drive);
 }
-async function scheduleFillFromDriveInner() {
+async function scheduleFillFromDriveInner(drive) {
   const s = state.schedule;
-  const root = await window.api.pickFolder('Choose the drive or folder holding this event\'s filed sessions');
-  if (!root) return;
+  const root = drive || await window.api.pickFolder('Choose the drive or folder holding this event\'s filed sessions');
+  if (!root) { render(); return; }
   try {
     const res = await call('schedule_scan', { root }, { label: 'Reading session durations' });
     const r = SCHEDULE.applyScan(s.sessions, s.starts, res.sessions);
@@ -1021,6 +1026,8 @@ function scheduleDatalists() {
   setDatalist('schLanguages', pickValues(SCHEDULE_VOCAB.languages, knownValues('languages')));
   setDatalist('schSessions', ['M', 'E', 'M1', 'M2', 'M3', 'E1', 'E2', 'E3', '1', '2', '3', '4', '5', '6']);
   setDatalist('schAuthors', ['DD', 'DJM', 'NM']);
+  // Backup drives: every name the schedules and the report already use, most used first.
+  for (const [k] of SCHEDULE_BACKUPS) setDatalist(`schList_${k}`, pickValues(knownValues(k)));
   // Cities by name; where a name is shared, by record ID ("Springfield-Illinois-United States").
   const cities = scheduleCities();
   const count = new Map();
@@ -1044,7 +1051,7 @@ const SCHEDULE_HEAD = [['y', 'Year'], ['m', 'M'], ['d', 'D'], ['activity', 'Acti
   ['format', 'Format'], ['type', 'Satsang Type'], ['city', 'City'], ['state', 'State'], ['country', 'Country'],
   ['place', 'Place Detail'], ['session', 'Session'], ['events', 'Event Type'], ['topic', 'Topic/Description'],
   ['languages', 'Language'], ['duration', 'Duration'], ['clips', 'No of clips'], ['cameras', 'No of cameras'],
-  ['remarks', 'Remarks']];
+  ['remarks', 'Remarks'], ...SCHEDULE_BACKUPS];
 
 /* ---------------------------------------------------- column widths */
 
@@ -1235,7 +1242,8 @@ function scheduleTableParts(problems) {
   const plans = SCHEDULE.folderPlan(s.sessions, s.starts, s.defaults);
   const prob = (row, field) => (problems.get(row.key) || {})[field];
   // Default widths; a column dragged wider or narrower overrides them.
-  const WIDTH = { city: 'w-city', place: 'w-wide', events: 'w-mid', topic: 'w-wide', languages: 'w-lang', remarks: 'w-wide' };
+  const WIDTH = { city: 'w-city', place: 'w-wide', events: 'w-mid', topic: 'w-wide', languages: 'w-lang', remarks: 'w-wide',
+    ...Object.fromEntries(SCHEDULE_BACKUPS.map(([k]) => [k, 'w-mid'])) };
   const LONG = new Set(['city', 'place', 'events', 'topic', 'languages', 'remarks']);
   const cell = (row, field, value, opts = {}) => {
     const p = prob(row, opts.flag || field);
@@ -1321,6 +1329,8 @@ function scheduleTableParts(problems) {
       ${cell(row, 'clips', row.clips, { cls: 'w-small' })}
       ${cell(row, 'cameras', row.cameras, { cls: 'w-small' })}
       ${cell(row, 'remarks', row.remarks ?? '', { title: 'Frappe\'s Remark field' })}
+      ${SCHEDULE_BACKUPS.map(([k, h]) => cell(row, k, row[k] ?? '', { list: `schList_${k}`,
+        title: `${h}: the team's name for the drive this session is archived on — typed in at archive time` })).join('')}
     </tr>`;
   });
   const ticked = s.sessions.filter((x) => x.include).length;
@@ -1420,12 +1430,19 @@ function scheduleRegions() {
           <div class="path" style="margin-top:4px">${esc(s.file || '')}${(s.files || []).length > 1
             ? ` <span class="hint">+ ${s.files.length - 1} more file${s.files.length > 2 ? 's' : ''}</span>` : ''}</div></div>
         <button class="sm" id="schAnother">Read another schedule…</button>
-        <button class="sm" id="schDrive" ${s.sessions.length ? '' : 'disabled'}
-          title="Read durations, clip and camera counts from the filed session folders">Fill durations from drive…</button>
+        <button class="sm ${state.schFillPicking ? 'primary' : ''}" id="schDrive" ${s.sessions.length ? '' : 'disabled'} aria-expanded="${!!state.schFillPicking}"
+          title="Read durations, clip and camera counts from the filed session folders">Fill durations from drive… ${state.schFillPicking ? '▴' : '▾'}</button>
         <button class="sm" id="schCities" title="${esc(`${cities.length} cities · ${state.citySource || 'built in'}\nReplace it with a newer export of Frappe's City list`)}">City list (${cities.length})…</button>
         ${s.saved ? '<button class="sm ghost" id="schReveal">Show saved file</button>' : ''}
         <button class="sm" id="schClose" title="Put this schedule with the past ones (nothing is lost) and get ready for the next">Close schedule</button>
       </div>
+      ${state.schFillPicking ? `<div class="row dest-chips fill-chips" id="schFillRow" style="margin-top:10px;justify-content:flex-end"
+        title="Click a drive, or anywhere else here to choose a folder">
+        <span class="hint" style="margin:0">Read the filed sessions on</span>
+        ${(state.volumes || []).map((v) => `<button class="sm" data-fill-drive="${esc(v.path)}" title="${esc(v.path)}">💾 ${esc(v.label)}</button>`).join('')}
+        <span class="hint" style="margin:0">or</span>
+        <button class="sm" id="schFillFolder">Choose folder…</button>
+      </div>` : ''}
       ${s.error ? `<div class="note err" style="margin-top:10px">${esc(s.error)}</div>` : ''}
       <div class="row sch-settings" style="margin-top:12px">
         <label class="field"><span>First Formal folder no.</span>
@@ -1708,16 +1725,32 @@ function contextMenu(items, e, pick) {
  * nothing to its duration or clip count.
  */
 function scheduleEditCopy(key) {
-  const s = state.schedule;
   const row = scheduleFind(key);
-  if (!row || state.busy || row.type === 'Informal') return;
-  const hard = blocksStart(scheduleProblems().get(row.key));
-  if (hard.length) { toast(`Fix this row first: ${hard[0].msg}`, 'warn'); return; }
+  if (!row || state.busy) return;
+  const preset = scheduleEditCopyPreset(row, state.schedule);
+  if (preset) openEditCopy(preset);
+}
+
+/**
+ * What a schedule row puts in the H264 MM Backup window: its folder number and
+ * session name, its label, and a warning while the folder number is only the
+ * schedule's suggestion. null for an Informal row (the HyperDeck records the
+ * Formal master: the window then opens without it); false when the row has red
+ * cells to fix first (the reason is shown). Both doors use it (#H264).
+ */
+function scheduleEditCopyPreset(row, s) {
+  if (row.type === 'Informal') {
+    toast('This session is Informal: the HyperDeck records Formal sessions. Choose the name in the window.', 'warn');
+    return null;
+  }
+  const problems = s === state.schedule ? scheduleProblems().get(row.key) : null;
+  const hard = blocksStart(problems);
+  if (hard.length) { toast(`Fix this row first: ${hard[0].msg}`, 'warn'); return false; }
   const plan = SCHEDULE.folderPlan(s.sessions, s.starts, s.defaults).get(row.key);
-  if (!plan) return;
+  if (!plan) return null;
   const number = editCopyJobNumber(plan.jobName);
   const fixed = row.folder != null && String(row.folder).trim() !== '';
-  openEditCopy({
+  return ({
     from: 'schedule',
     fromLabel: `Event schedule · ${plan.id}`,
     sessions: [{ job_name: plan.jobName, session_name: plan.sessionName }],
@@ -1897,7 +1930,17 @@ function wireSchedulePage() {
   if (!s || s.busy) return;
   $('schClose')?.addEventListener('click', closeSchedule);
   $('schAnother')?.addEventListener('click', () => openSchedule());
-  $('schDrive')?.addEventListener('click', scheduleFillFromDrive);
+  $('schDrive')?.addEventListener('click', async () => {
+    state.schFillPicking = !state.schFillPicking;
+    if (state.schFillPicking) {
+      try { const v = await call('list_volumes', {}); state.volumes = v.volumes || state.volumes; } catch (_) { /* the drives listed already */ }
+    }
+    render();
+  });
+  document.querySelectorAll('[data-fill-drive]').forEach((b) => b.addEventListener('click', () => scheduleFillFromDrive(b.dataset.fillDrive)));
+  $('schFillFolder')?.addEventListener('click', () => scheduleFillFromDrive(null));
+  // The row's empty space (not a drive chip) chooses a folder, as Choose folder… does.
+  $('schFillRow')?.addEventListener('click', (e) => { if (!e.target.closest('button')) scheduleFillFromDrive(null); });
   $('schCities')?.addEventListener('click', scheduleImportCities);
   $('schReveal')?.addEventListener('click', () => window.api.reveal(s.saved));
   $('schApply')?.addEventListener('click', scheduleApplyDefaults);

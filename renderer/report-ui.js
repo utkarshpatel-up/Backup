@@ -30,7 +30,7 @@ const REPORT_COLUMNS = [
   ['format', 'Format'], ['type', 'Satsang Type'], ['city', 'City'], ['state', 'State'], ['country', 'Country'],
   ['place', 'Place Detail'], ['session', 'Session'], ['events', 'Event Type'], ['topic', 'Topic/Description'],
   ['languages', 'Language'], ['duration', 'Duration'], ['clips', 'No of clips'], ['cameras', 'No of cameras'],
-  ['remarks', 'Remarks'],
+  ['remarks', 'Remarks'], ...SCHEDULE_BACKUPS,
 ];
 
 function reportState() {
@@ -46,7 +46,7 @@ function reportState() {
 // Team mode: the team's record is changed itself and lists its corrected cells in `edited`, so it syncs.
 const REPORT_EDITS_KEY = 'avb.reportEdits';
 const REPORT_EDITABLE = new Set(['activity', 'author', 'format', 'type', 'city', 'state', 'country', 'place', 'session',
-  'events', 'topic', 'languages', 'duration', 'clips', 'cameras', 'remarks']);
+  'events', 'topic', 'languages', 'duration', 'clips', 'cameras', 'remarks', ...SCHEDULE_BACKUPS.map(([k]) => k)]);
 const REPORT_LIST_FIELDS = new Set(['events', 'languages']);
 let reportEditRev = 0;
 function reportLoadEdits() {
@@ -90,7 +90,8 @@ function reportEdit(id, key, text) {
 // "NAME changed value of FIELD from A to B", one line per field a version changed.
 const HISTORY_FIELDS = { date: 'Date', type: 'Satsang Type', activity: 'Activity', place: 'Place Detail', city: 'City', topic: 'Topic/Description',
   events: 'Event Type', languages: 'Language', author: 'Author', format: 'Format', duration: 'Duration', clips: 'No of clips',
-  cameras: 'No of cameras', folder: 'Folder', session: 'Session', remarks: 'Remarks', state: 'State', country: 'Country', include: 'Included' };
+  cameras: 'No of cameras', folder: 'Folder', session: 'Session', remarks: 'Remarks', state: 'State', country: 'Country', include: 'Included',
+  ...Object.fromEntries(SCHEDULE_BACKUPS) };
 const historyText = (v) => (Array.isArray(v) ? v.join(', ') : v == null ? '' : String(v));
 /** One version {by, mine, action, payload, previous} of a report_record or session -> lines. */
 function historyLines(h, type) {
@@ -454,7 +455,7 @@ function reportRefocus(id, k) {
 const REPORT_LISTS = ['activity', 'country', 'state', 'city', 'place', 'events', 'topic', 'languages', 'author'];
 // Cells whose edit box offers the values already in the report, as the event
 // schedule's boxes do: the filters' lists and a few more. Not the numbers.
-const REPORT_EDIT_LISTS = [...REPORT_LISTS, 'format', 'type', 'session', 'remarks'];
+const REPORT_EDIT_LISTS = [...REPORT_LISTS, 'format', 'type', 'session', 'remarks', ...SCHEDULE_BACKUPS.map(([k]) => k)];
 
 /** The filters' pick-lists: every value in the report (and the city list). */
 function reportDatalists(all) {

@@ -4,6 +4,18 @@ Each release's section is what the app shows under "What's new" when it offers t
 update. Add a `## <version>` section here before pushing the version tag (see
 [docs/RELEASING.md](docs/RELEASING.md)); the release build stops if it is missing.
 
+## 2.1.3
+
+- **Backup columns in the Event schedule and the Report:** Vatsalya Backup, Amba Video Backup, HDD Backup and Disaster Recovery Backup, typed in at archive time with the team's drive names. Each is editable, suggests the names already used (the app's own list), and has a filter. Both Save .xlsx and Save as Excel include them for upload to Frappe. A cell the schedule leaves empty is not a difference from Frappe; a different drive is.
+  - **Team server:** copy the new `server/pb_hooks/avb_core.js` to the office PocketBase and restart it before anyone fills these in; until then a row with one filled in will not sync.
+- **Pick a drive in one click:**
+  - Informal **Output directory**: click the line (or Choose…) for the drives as chips, or Choose folder….
+  - H264 MM Backup **Output folder**: Choose folder… (usually the server) or a drive's root.
+  - Event schedule **Fill durations from drive…**: a drive chip reads that drive; anywhere else on the row chooses a folder.
+  - Sources **Rename & fix clip counts** and **Compare a drive to the duration list**: click anywhere on the card to choose the drive or folder.
+- **H264 MM Backup works the same from the Event schedule and from Sources.** From Sources it takes the name of the row whose backup is set up (with the same folder-number warning), else the imported structure; it never reuses last time's name, and it will not name the copy after an Informal session.
+- **H264 MM Backup reads only the top folder of the SD card**, where the HyperDeck records. Other folders on a card are left out; if the top folder has no clips, it looks deeper and says so.
+
 ## 2.1.2
 
 - **Sources: click a drive's row to add it.** Anywhere on a detected drive's row adds it as a source; click again to take it off. No need to aim for Use as source.

@@ -97,6 +97,9 @@ const ROW_LOCAL = new Set(['key', 'uid', 'orderKey', 'busy', 'error']);
 const ROW_FIELDS = Object.keys(SPEC.session).filter((k) => k !== 'orderKey');
 const REPORT_LOCAL = new Set(['source', 'alsoExisting', 'label', 'schedule']);
 const clip = (s, n) => [...String(s)].slice(0, n).join('');
+// Left out when empty, as Remarks is: a team server without these fields yet still
+// accepts every row that has none of them filled in.
+const OPTIONAL_TEXT = new Set(['remarks', 'backupVatsalya', 'backupAmba', 'backupHdd', 'backupDr']);
 
 function sessionPayload(row, orderKey) {
   const p = { orderKey };
@@ -107,7 +110,7 @@ function sessionPayload(row, orderKey) {
     if (k === 'include') v = !!v;
     if (k === 'flags' && isObj(v) && !Object.keys(v).length) continue;
     // Payloads replace whole, so leaving an empty Remarks out clears it, and a server without the field still accepts the row.
-    if (k === 'remarks' && !v) continue;
+    if (OPTIONAL_TEXT.has(k) && !v) continue;
     p[k] = v;
   }
   if (!('date' in p)) p.date = '';
@@ -204,7 +207,7 @@ function fromSnapshot(snap, busy = []) {
     for (const r of snap.report) {
       const p = {};
       for (const [k, v] of Object.entries(r || {})) {
-        if (REPORT_LOCAL.has(k) || v === undefined || (k === 'remarks' && !v)) continue;
+        if (REPORT_LOCAL.has(k) || v === undefined || (OPTIONAL_TEXT.has(k) && !v)) continue;
         // `edited` is a {field: original} map; an empty one, or the short-lived list form, is left out rather than refused.
         if (k === 'edited' && (!v || typeof v !== 'object' || Array.isArray(v) || !Object.keys(v).length)) continue;
         p[k] = typeof v === 'number' && !Number.isFinite(v) ? null : v;

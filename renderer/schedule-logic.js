@@ -17,7 +17,14 @@
   const COLUMNS = ['ID', 'Folder/DVCAM No.', 'Format', 'Session Time/No.', 'Author',
     'Satsang Type', 'Full Date', 'Duration', 'Activity', 'Place Details',
     'Topic/Description', 'No of clips', 'No of cameras',
-    'Event Type (Event/Category)', 'Language Type (Language)', 'Geolocation'];
+    'Event Type (Event/Category)', 'Language Type (Language)', 'Geolocation',
+    'Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup'];
+
+  // Where a session is archived: the team's name for each backup drive, typed in
+  // by hand at archive time ('DD MASTER SSD - 123'). Frappe's columns, in its order.
+  const BACKUP_COLUMNS = [['backupVatsalya', 'Vatsalya Backup'], ['backupAmba', 'Amba Video Backup'],
+    ['backupHdd', 'HDD Backup'], ['backupDr', 'Disaster Recovery Backup']];
+  const BACKUP_KEYS = BACKUP_COLUMNS.map(([k]) => k);
 
   /* ------------------------------------------------------------ dates */
 
@@ -1029,7 +1036,8 @@
         sessionDay(s), s.duration || '', s.activity, s.place, s.topic,
         s.clips === '' || s.clips == null ? '' : Number(s.clips),
         s.cameras === '' || s.cameras == null ? '' : Number(s.cameras),
-        events[0] || '', langs[0] || '', geolocation(s, cities)]);
+        events[0] || '', langs[0] || '', geolocation(s, cities),
+        ...BACKUP_KEYS.map((k) => String(s[k] || '').trim())]);
       for (let i = 1; i < Math.max(events.length, langs.length); i++) {
         const extra = new Array(COLUMNS.length).fill('');
         extra[13] = events[i] || '';
@@ -1221,6 +1229,7 @@
     place: [/^place detail/],
     topic: [/^topic/],
     remarks: [/^remarks?$/],
+    backupVatsalya: [/^vatsalya/], backupAmba: [/^amba/], backupHdd: [/^hdd backup/], backupDr: [/^disaster/],
     clips: [/^no\.? ?of clips$/, /^no o/],
     cameras: [/^no\.? ?of cameras$/],
     events: [/^event type/],
@@ -1285,6 +1294,7 @@
         author: get(r, 'author'), type: get(r, 'type'), date, duration: reportDuration(get(r, 'duration')),
         activity: get(r, 'activity'), place: get(r, 'place'), topic: get(r, 'topic'),
         clips: get(r, 'clips'), cameras: get(r, 'cameras'), ...(get(r, 'remarks') ? { remarks: get(r, 'remarks') } : {}),
+        ...Object.fromEntries(BACKUP_KEYS.filter((k) => get(r, k)).map((k) => [k, get(r, k)])),
         events: split(get(r, 'events')), languages: split(get(r, 'languages')),
         city: get(r, 'city') || (geo ? geo.city : ''), state: get(r, 'state') || (geo ? geo.state : ''),
         country: get(r, 'country') || (geo ? geo.country : ''), source: 'existing',
@@ -1316,6 +1326,7 @@
         session: String(n.session), author: s.author, type: s.type, date: sessionDay(s),
         duration: s.duration || '', activity: s.activity, place: s.place, topic: s.topic,
         clips: s.clips ?? '', cameras: s.cameras ?? '', remarks: s.remarks || '', events: (s.events || []).slice(),
+        ...Object.fromEntries(BACKUP_KEYS.map((k) => [k, String(s[k] || '').trim()])),
         languages: (s.languages || []).slice(), city: c ? c.city : s.city || '',
         state: c ? c.state : '', country: c ? c.country : '', source: 'schedule', schedule: label, uid: s.uid, key: s.key,
         backedUp: !!s.backedUp,
@@ -1428,7 +1439,8 @@
     ['Activity', 'activity'], ['Author', 'author'], ['Format', 'format'], ['Satsang Type', 'type'], ['City', 'city'],
     ['State', 'state'], ['Country', 'country'], ['Place Detail', 'place'], ['Session', 'session'],
     ['Event Type', 'events'], ['Topic/Description', 'topic'], ['Language', 'languages'], ['Duration', 'duration'],
-    ['No of clips', 'clips'], ['No of cameras', 'cameras'], ['Remarks', 'remarks']];
+    ['No of clips', 'clips'], ['No of cameras', 'cameras'], ['Remarks', 'remarks'],
+    ...BACKUP_COLUMNS.map(([k, h]) => [h, k])];
 
   /** How often each event was held with each other one: Map(lowercase event -> Map(event -> times)). */
   function eventPartners(records) {
@@ -1477,7 +1489,10 @@
       if (Array.isArray(v)) v = v.map((x) => String(x).trim().toLowerCase()).filter(Boolean).sort().join('|');
       return String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
     };
-    return REPORT_SHEET.map(([, k]) => k).filter((k) => !REPORT_UNCOMPARED.has(k) && norm(a, k) !== norm(b, k));
+    // A backup column the schedule row leaves empty is not filled in yet (it is typed at
+    // archive time), not a difference: Frappe's value stands until the row gives one.
+    const unset = (k) => BACKUP_KEYS.includes(k) && [a, b].some((r) => r && r.source === 'schedule' && !norm(r, k));
+    return REPORT_SHEET.map(([, k]) => k).filter((k) => !REPORT_UNCOMPARED.has(k) && !unset(k) && norm(a, k) !== norm(b, k));
   }
 
   /** Whether two records would write the same report sheet row (see reportDiff). */
@@ -1488,7 +1503,7 @@
   // What a schedule row takes from an existing entry to match it. State and country follow the
   // city. The ID's parts (folder, session, author, format, type) already match, or the IDs would
   // differ; the date can renumber the schedule, so it is left to the operator.
-  const REPORT_KEEP = ['activity', 'place', 'topic', 'events', 'languages', 'city', 'duration', 'clips', 'cameras', 'remarks'];
+  const REPORT_KEEP = ['activity', 'place', 'topic', 'events', 'languages', 'city', 'duration', 'clips', 'cameras', 'remarks', ...BACKUP_KEYS];
   const REPORT_FOLLOWS = ['state', 'country'];
 
   /**
@@ -1547,7 +1562,7 @@
       (a.n === null) - (b.n === null) || (a.n === null ? 0 : sign * (a.n - b.n)) || a.i - b.i).map((x) => x.r);
   }
 
-  return { sortByRaw, COLUMNS, findDates, findTime, cleanTitle, similarity, readRows, classify,
+  return { sortByRaw, COLUMNS, BACKUP_COLUMNS, findDates, findTime, cleanTitle, similarity, readRows, classify,
            draftSessions, assignNumbers, masterId, sheetRows, fmtDuration, applyScan,
            learn, toIndian, fromIndian, sessionDay, half, camsFor, jobFolderName,
            sessionFolderName, folderPlan, sessionFromRecord, check, parseCities, findCity, cityOf, geolocation,

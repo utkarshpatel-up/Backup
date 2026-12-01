@@ -774,4 +774,9 @@ button[aria-busy="true"]::after {
 .dest-row:hover, .dest-row.open { border-color: var(--accent); }
 .dest-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dest-caret { color: var(--muted); font-size: 12px; }
-.dest-row.open + .dest-chips { margin-top: -6px !important; }
+/* A card that opens its folder window from a click anywhere on it (Rename & fix, Compare). */
+.card.pick-card { cursor: pointer; }
+.card.pick-card:hover { border-color: var(--accent); }
+.card.pick-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fill-chips { cursor: pointer; border: 1px dashed transparent; border-radius: 8px; padding: 4px 6px; }
+.fill-chips:hover { border-color: var(--accent); }

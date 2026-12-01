@@ -44,9 +44,18 @@ def _natural_key(path: Path):
     return [int(p) if p.isdigit() else p for p in parts]
 
 
-def find_clips(source: str | Path, max_depth: int = 4) -> list[Path]:
-    """The video files on the HyperDeck card (or a folder holding them)."""
-    return sorted(probe.scan_videos(source, max_depth), key=_natural_key)
+def find_clips(source: str | Path, max_depth: int = 4) -> tuple[list[Path], bool]:
+    """The video files on the HyperDeck card (or a folder holding them), and
+    whether they had to be looked for below its top folder.
+
+    The HyperDeck records into the card's top folder, so only that is read: a
+    card or folder holding other material (a camera card's DCIM, a project
+    folder) must not add its files to the H.264 copy. Only when the top folder
+    has no clips at all are its subfolders read, and the plan says so."""
+    top = sorted(probe.scan_videos(source, 0), key=_natural_key)   # 0: the top folder alone
+    if top:
+        return top, False
+    return sorted(probe.scan_videos(source, max_depth), key=_natural_key), True
 
 
 def _duration_and_codec(path: Path):
@@ -90,13 +99,18 @@ def build_plan(params: dict, progress=None) -> dict:
         raise ValueError(f"The folder number “{job_number}” should be digits only.")
 
     files = [Path(f) for f in params.get("files") or []]
+    deeper = False
     if not files:
         if not source or not Path(source).is_dir():
             raise ValueError("Choose the HyperDeck SD card (or the folder holding its clips).")
-        files = find_clips(source)
+        files, deeper = find_clips(source)
     files = [f for f in files if f.is_file()]
 
     warnings: list[str] = []
+    if deeper and files:
+        folders = sorted({str(f.parent.relative_to(source)) for f in files})
+        warnings.append(f"No clips at the top of {Path(source).name or source}; found {len(files)} in "
+                        f"{', '.join(folders[:3])}{' …' if len(folders) > 3 else ''}. Check this is the HyperDeck card.")
     if not job_number:
         warnings.append("No folder number: the names will not start with one.")
     dest_path = Path(dest) if dest else None

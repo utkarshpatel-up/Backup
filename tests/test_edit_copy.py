@@ -151,3 +151,24 @@ def test_engine_methods_are_registered():
 def test_job_number_of():
     assert edit_copy.job_number_of("3058 Dt-17 Oct 2026") == "3058"
     assert edit_copy.job_number_of("Dt-17 Oct 2026") == ""
+
+
+def test_only_the_cards_top_folder_is_read(tmp_path, lengths):
+    # A card holding other material: only the HyperDeck's clips at its top are taken.
+    src = card(tmp_path, ["Blackmagic HyperDeck Studio Mini[0000].mp4"])
+    (src / "DCIM" / "100CANON").mkdir(parents=True)
+    (src / "DCIM" / "100CANON" / "MVI_0001.MP4").write_bytes(b"x" * 10)
+    (src / "Other").mkdir()
+    (src / "Other" / "b.mp4").write_bytes(b"x" * 10)   # one folder down: not taken either
+    plan = edit_copy.build_plan({"source": str(src), "dest": "", "job_number": "3072", "session_folder": SESSION})
+    assert [i["original_name"] for i in plan["items"]] == ["Blackmagic HyperDeck Studio Mini[0000].mp4"]
+    assert not any("No clips at the top" in w for w in plan["warnings"])
+
+
+def test_subfolders_are_read_only_when_the_top_has_no_clips_and_it_says_so(tmp_path, lengths):
+    root = tmp_path / "CARD"
+    (root / "Clips").mkdir(parents=True)
+    (root / "Clips" / "a.mp4").write_bytes(b"x" * 10)
+    plan = edit_copy.build_plan({"source": str(root), "dest": "", "job_number": "3072", "session_folder": SESSION})
+    assert [i["original_name"] for i in plan["items"]] == ["a.mp4"]
+    assert any("No clips at the top of CARD; found 1 in Clips" in w for w in plan["warnings"])

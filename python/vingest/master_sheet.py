@@ -34,7 +34,8 @@ from .verify_csv import _read_xlsx_rows
 COLUMNS = ["ID", "Folder/DVCAM No.", "Format", "Session Time/No.", "Author",
            "Satsang Type", "Full Date", "Duration", "Activity", "Place Details",
            "Topic/Description", "No of clips", "No of cameras",
-           "Event Type (Event/Category)", "Language Type (Language)", "Geolocation"]
+           "Event Type (Event/Category)", "Language Type (Language)", "Geolocation",
+           "Vatsalya Backup", "Amba Video Backup", "HDD Backup", "Disaster Recovery Backup"]
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -221,7 +222,7 @@ def write_xlsx(path: str, rows: list[list], columns: list | None = None) -> str:
     stored as a real Excel date, shown dd/mm/yyyy."""
     master = columns is None
     heads = COLUMNS if master else columns
-    widths = [18, 10, 8, 10, 8, 10, 12, 12, 24, 30, 50, 8, 9, 22, 16, 30] if master else [18] * len(heads)
+    widths = [18, 10, 8, 10, 8, 10, 12, 12, 24, 30, 50, 8, 9, 22, 16, 30, 22, 22, 22, 24] if master else [18] * len(heads)
     sheet_rows = ['<row r="1">' + "".join(
         _cell(f"{_col(i)}1", h, 1) for i, h in enumerate(heads)) + "</row>"]
     for n, row in enumerate(rows, start=2):

@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import naming, structure
 from .session_scan import PROJECT_DIR_RE
-from .ingest import CLIP_COUNT_EXTS, _count_clip_files
+from .ingest import CLIP_COUNT_EXTS, _count_clip_files, rename_retrying
 
 # A camera folder inside a job or session: 'Cam-01', 'Cam-07 (Drone)'.
 CAM_DIR_RE = re.compile(r"^Cam-\d+\b", re.IGNORECASE)
@@ -206,7 +206,9 @@ def apply_rename(plan: dict) -> dict:
                     f"{item.get('rel_new', new_path)}: a folder with that name "
                     f"already exists — left unchanged.")
                 continue
-            os.rename(old_path, new_path)
+            # A folder just written to is often held a moment by Explorer or the
+            # virus scanner: wait that out rather than fail at once.
+            rename_retrying(Path(old_path), Path(new_path), 10.0)
             renamed_folders += 1
         except OSError as e:
             errors.append(f"{item.get('rel_old', old_path)}: {e}")

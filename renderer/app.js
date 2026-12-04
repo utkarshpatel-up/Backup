@@ -3379,10 +3379,18 @@ function camGroups(t) {
 
   // Cam folders to show: those with new clips, those defined, and those already
   // on disk from an earlier pass — so a filed Cam-01 never looks like it vanished.
-  const shown = new Map();                     // display name -> { newItems, existing }
-  for (const cam of definedCams(t)) shown.set(fname(cam), { newItems: byCam[cam] || [], existing: 0 });
+  const shown = new Map();                     // display name -> { newItems, existing, moved }
+  for (const cam of definedCams(t)) shown.set(fname(cam), { newItems: byCam[cam] || [], existing: 0, moved: [] });
+  // Clips filed earlier in the session folder itself, moving into Cam-01 now that
+  // the session has a second camera (see the engine's _regroup_root_clips).
+  for (const i of t.items.filter((x) => x.kind === 'regroup')) {
+    const folder = String(i.dst).split(/[\\/]/).slice(-2, -1)[0] || fname(i.cam);
+    const cur = shown.get(folder) || { newItems: [], existing: 0, moved: [] };
+    (cur.moved || (cur.moved = [])).push(i);
+    shown.set(folder, cur);
+  }
   for (const [folder, n] of Object.entries(existing)) {
-    const cur = shown.get(folder) || { newItems: [], existing: 0 };
+    const cur = shown.get(folder) || { newItems: [], existing: 0, moved: [] };
     cur.existing = n;
     shown.set(folder, cur);
   }
@@ -3391,14 +3399,21 @@ function camGroups(t) {
   return [...shown.entries()].sort(order).map(([folder, info]) => {
     const already = info.existing
       ? ` <span style="color:var(--ok)">· ${info.existing} already filed, kept</span>` : '';
-    const emptyTag = (!info.newItems.length && !info.existing)
+    const moved = info.moved || [];
+    const emptyTag = (!info.newItems.length && !info.existing && !moved.length)
       ? ' <span style="color:var(--warn)">· empty</span>' : '';
+    const movedTag = moved.length
+      ? ` <span style="color:var(--accent)">· ${moved.length} moved here from the session folder</span>` : '';
     const folderBytes = info.newItems.reduce((sum, i) => sum + (i.size || 0), 0);
     const label = folder === ROOT_KEY ? '📄 In the session folder (no camera folder)' : `📁 ${esc(folder)}`;
-    const head = `<div class="dir ${folderIndent}">${label}${already}${
+    const head = `<div class="dir ${folderIndent}">${label}${already}${movedTag}${
       info.newItems.length ? ` <span style="color:var(--accent)">· +${info.newItems.length} new</span> ${
         sizeBadge(folderBytes, 'total')}` : ''}${emptyTag}</div>`;
-    return head + info.newItems.map((i) => `<div class="ren ${folderIndent}" style="padding-left:${filePadding}px">
+    const movedRows = moved.map((i) => `<div class="ren ${folderIndent}" style="padding-left:${filePadding}px">
+      <b>${esc(i.original_name)}</b> ${sizeBadge(i.size)}
+      <span style="color:var(--muted)">· moved from the session folder, renamed to ${esc(i.dst.split(/[\\/]/).pop())}</span>
+      </div>`).join('');
+    return head + movedRows + info.newItems.map((i) => `<div class="ren ${folderIndent}" style="padding-left:${filePadding}px">
       <b>${esc(i.original_name)}</b> ${sizeBadge(i.size)} ${pathCount(i.final_dst || i.dst)}
       <span style="color:var(--muted)">· ${fmtDur(i.duration)}${
         i.original_name !== i.dst.split(/[\\/]/).pop()
@@ -3426,10 +3441,11 @@ function renderRunResult() {
     ${r.cancelled || r.failed ? `<div class="note info">
       The approved plan is retained. Files already completed are kept, and <b>Start copy</b>
       safely resumes only the remaining work before you swap another card.</div>` : ''}
-    ${(r.renames || []).map((rn) => `<div class="note ${rn.done ? 'ok' : 'warn'}">
+    ${(r.renames || []).map((rn, i) => (!rn.done && rn.locked ? lockedRenameHtml(rn, i) : `<div class="note ${rn.done ? 'ok' : 'warn'}">
       ${rn.done ? `Folder renamed to <span class="mono">${esc(rn.to)}</span>`
-                : `Folder not renamed: ${esc(rn.message)}`}</div>`).join('')}
-    ${r.errors.map((e) => `<div class="note err mono">${esc(e)}</div>`).join('')}
+                : `Folder not renamed: ${esc(rn.message)}`}</div>`)).join('')}
+    ${r.errors.filter((e) => !(r.renames || []).some((rn) => rn.locked && !rn.done && rn.message === e))
+      .map((e) => `<div class="note err mono">${esc(e)}</div>`).join('')}
     <div class="row">
       <button class="primary" id="btnOpenAll">📂 Open ${isInformal() ? 'session folder' : 'both Clips for Insert folders'}</button>
       <span class="hint" style="margin:0">${isInformal()
@@ -3547,6 +3563,8 @@ function wireCopy() {
     state.pairVerify = null;
     goStep(4);
   });
+  document.querySelectorAll('[data-lock-rename]').forEach((b) => b.addEventListener('click', () => lockedRename(b.dataset.lockRename, false)));
+  document.querySelectorAll('[data-lock-close]').forEach((b) => b.addEventListener('click', () => lockedRename(b.dataset.lockClose, true)));
   $('btnOpenAll')?.addEventListener('click', async () => {
     // The camera cards are listed by Type; the backed-up session folders as they are.
     const res = await window.api.openFolderGroups(finderGroups(), { sortByType: [...new Set(cardFolders())] });
@@ -3757,6 +3775,8 @@ async function doRun() {
       // master rename that did not happen before cancellation.
       state.plan = p;
     }
+    // A session folder left with its old name because it was open: say who has it.
+    if ((r.renames || []).some((rn) => !rn.done && rn.locked)) lockedRenameCheck();
     toast(r.failed ? `${r.failed} file(s) failed.` : `Copied ${r.copied} files.`,
       r.failed ? 'err' : 'ok');
     render();
@@ -4679,6 +4699,104 @@ function clipListKey(e) {
   row?.scrollIntoView({ block: 'nearest' });
 }
 if (typeof document !== 'undefined') document.addEventListener('keydown', clipListKey);
+
+/* ---------------------------------------------- a session folder held open */
+
+// The copy renames the session folder last (its Dur-/Clips-). When Windows says
+// it is in use, the copy is kept and the folder keeps its old name; this box
+// says who has it open, and finishes the rename without copying again.
+function lockedRenameHtml(rn, i) {
+  const info = (state.lockInfo || {})[rn.from_path] || {};
+  const apps = (info.holders || []).filter((h) => h.kind === 'app');
+  const others = (info.holders || []).filter((h) => h.kind !== 'app');
+  const who = [
+    ...apps.map((h) => `<b>${esc(h.app || h.exe)}</b>${h.exe ? ` <span class="mono">(${esc(h.exe)})</span>` : ''}`),
+    ...(info.explorerWindows ? [`<b>${info.explorerWindows} Explorer window${info.explorerWindows === 1 ? '' : 's'}</b> showing it`] : []),
+    ...others.map((h) => `<b>${esc(h.app || h.exe)}</b> <span class="hint" style="margin:0">(${h.kind === 'explorer'
+      ? 'Explorer — making thumbnails' : 'Windows — usually the virus scan; a few seconds'})</span>`),
+  ];
+  const canClose = apps.length || info.explorerWindows;
+  return `<div class="note warn lock-box">
+    <div><b>Folder not renamed — it is open in another program.</b> The copy is complete; only the name
+      (<span class="mono">${esc(rn.from)}</span> → <span class="mono">${esc(rn.to)}</span>) is waiting.</div>
+    <div style="margin-top:6px">${info.loading ? 'Finding what has it open…'
+      : who.length ? `Open in: ${who.join(', ')}.`
+        : info.error ? `Windows could not say what has it open (${esc(info.error)}).`
+          : info.holders ? 'Nothing has it open now — press Rename now.' : ''}</div>
+    <div class="row" style="margin-top:8px">
+      <button class="sm primary" data-lock-rename="${i}">Rename now</button>
+      ${window.api.platform === 'win32' ? `<button class="sm" data-lock-close="${i}" ${canClose ? '' : 'disabled'}
+        title="Explorer windows move to the folder above; other programs are asked to close, as their own close button would">
+        Close application(s) &amp; rename</button>` : ''}
+      <span class="hint" style="margin:0">or close it yourself, then press Rename now.</span>
+    </div>
+  </div>`;
+}
+
+/** Ask Windows who holds each folder whose rename was refused. */
+async function lockedRenameCheck() {
+  const r = state.runResult;
+  if (!r || window.api.platform !== 'win32' || typeof window.api.folderHolders !== 'function') return;
+  state.lockInfo = state.lockInfo || {};
+  for (const rn of r.renames || []) {
+    if (rn.done || !rn.locked || !rn.from_path) continue;
+    state.lockInfo[rn.from_path] = { loading: true };
+    render();
+    const res = await window.api.folderHolders(rn.from_path).catch((e) => ({ error: e.message }));
+    state.lockInfo[rn.from_path] = { ...res, loading: false };
+    render();
+  }
+}
+
+/** Finish a refused rename; with closeApps, let go of the folder first (after asking). */
+async function lockedRename(i, closeApps) {
+  const r = state.runResult;
+  const rn = r && (r.renames || [])[Number(i)];
+  if (!rn || rn.done || state.busy) return;
+  if (closeApps) {
+    const info = (state.lockInfo || {})[rn.from_path] || {};
+    const apps = (info.holders || []).filter((h) => h.kind === 'app');
+    const lines = [
+      ...apps.map((h) => `• Close ${h.app || h.exe}${h.exe ? ` (${h.exe})` : ''}`),
+      ...(info.explorerWindows ? [`• Move ${info.explorerWindows} Explorer window(s) to the folder above (Explorer stays open)`] : []),
+    ];
+    const ok = await window.api.confirm({
+      message: 'Close what has the session folder open, then rename it?',
+      detail: `${lines.join('\n')}\n\nPrograms are asked to close as their own close button would: one with unsaved work asks you first. Nothing is forced.`,
+      confirmLabel: 'Close & rename', danger: false,
+    });
+    if (!ok) return;
+    const res = await window.api.folderRelease(rn.from_path).catch((e) => ({ error: e.message }));
+    if (res && res.stillOpen && res.stillOpen.length) {
+      toast(`Still open in ${res.stillOpen.map((h) => h.app || h.exe).join(', ')} — close it, then press Rename now.`, 'warn');
+    }
+  }
+  let res;
+  try {
+    res = await call('rename_folder', { from_path: rn.from_path, to_path: rn.to_path, wait: closeApps ? 10 : 6 },
+      { label: 'Renaming the session folder' });
+  } catch (e) { toast(e.message, 'err'); return; }
+  if (!res.done) {
+    toast('Still in use — see what has it open below.', 'warn');
+    await lockedRenameCheck();
+    return;
+  }
+  // Renamed: the copy's result, plan and saved paths follow the new name.
+  rn.done = true; rn.locked = false;
+  r.errors = (r.errors || []).filter((e) => e !== rn.message);
+  const swap = (p) => (p && pathKey(p).startsWith(pathKey(rn.from_path)) ? rn.to_path + String(p).slice(rn.from_path.length) : p);
+  for (const t of (state.plan && state.plan.targets) || []) {
+    t.session_path = swap(t.session_path);
+    t.staging_path = swap(t.staging_path);
+    for (const it of t.items || []) { it.dst = swap(it.dst); it.final_dst = swap(it.final_dst); }
+  }
+  for (const it of r.items || []) { it.dst = swap(it.dst); it.final_dst = swap(it.final_dst); }
+  for (const k of Object.keys(state.filedSessions || {})) state.filedSessions[k] = swap(state.filedSessions[k]);
+  state.compareRoots = (state.compareRoots || []).map(swap);
+  if (state.lockInfo) delete state.lockInfo[rn.from_path];
+  toast(`Folder renamed to ${rn.to}.`, 'ok');
+  render();
+}
 
 /* ------------------------------------------------------- eject card shortcut */
 

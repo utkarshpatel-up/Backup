@@ -303,6 +303,26 @@ def m_apply_session_rename(p, _id):
     return organize.apply_session_rename(p["plan"])
 
 
+def m_rename_folder(p, _id):
+    """Finish a session folder rename the copy could not do (the folder was open):
+    the same rename, tried again for a few seconds while it is still in use."""
+    src, dst = Path(p["from_path"]), Path(p["to_path"])
+    if not src.is_dir():
+        if dst.is_dir():
+            return {"done": True, "path": str(dst)}          # renamed meanwhile, by hand
+        raise ValueError(f"“{src}” is not there any more.")
+    if dst.exists():
+        raise ValueError(f"“{dst.name}” is already there — nothing renamed.")
+    if os.path.normcase(str(src.parent)) != os.path.normcase(str(dst.parent)):
+        raise ValueError("A rename stays in the same folder.")
+    try:
+        ingest.rename_retrying(src, dst, float(p.get("wait", 8)))
+    except OSError as e:
+        locked = isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32)
+        return {"done": False, "locked": locked, "message": str(e)}
+    return {"done": True, "path": str(dst)}
+
+
 def m_edit_copy_plan(p, req_id):
     """Preview the H.264 edit copy: the HyperDeck clips and their new names."""
     return edit_copy.build_plan(p, _progress(req_id))

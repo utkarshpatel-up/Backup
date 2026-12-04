@@ -79,6 +79,8 @@ contextBridge.exposeInMainWorld('api', {
   onEjectRequest: (fn) => subscribe('eject:request', fn),
   ejectDrives: (drives, notes) => ipcRenderer.invoke('eject:drives', drives, notes),
   ejectShortcut: () => ipcRenderer.invoke('eject:shortcut'),
+  folderHolders: (folder) => ipcRenderer.invoke('folder:holders', folder),
+  folderRelease: (folder) => ipcRenderer.invoke('folder:release', folder),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   onBeforeClose: (fn) => {

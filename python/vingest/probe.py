@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime as _dt
 import json
 import os
@@ -63,7 +64,10 @@ def _find(tool: str, override: str | None = None) -> str | None:
 def configure(ffprobe: str | None = None, ffmpeg: str | None = None) -> dict:
     global _FFPROBE, _FFMPEG, _BROKEN, _SIGNAL_DEATHS
     _BROKEN, _SIGNAL_DEATHS = None, 0      # a new location gets a fresh chance
+    before = _FFPROBE
     _FFPROBE = _find("ffprobe", ffprobe)
+    if _FFPROBE != before:
+        _PROBE_CACHE.clear()   # another ffprobe may read files differently (not on every ping)
     _FFMPEG = _find("ffmpeg", ffmpeg)
     return {"ffprobe": _FFPROBE, "ffmpeg": _FFMPEG}
 
@@ -159,9 +163,30 @@ def _fps(rate: str | None) -> float | None:
         return None
 
 
+# What ffprobe said about each clip, for as long as the engine runs: a card's
+# clips were read once on import, again for the plan and on every rebuild — over
+# USB, and 4K HEVC .MOV is slow to read. A clip is read again only when its
+# size or modified time changes. Errors are not kept, so they are tried again.
+_PROBE_CACHE: dict = {}
+_PROBE_CACHE_MAX = 50000
+
+
 def probe(path: str | Path, timeout: int = 60) -> MediaInfo:
     p = Path(path)
     st = p.stat()
+    key = (os.path.normcase(os.path.abspath(str(p))), st.st_size, st.st_mtime_ns)
+    hit = _PROBE_CACHE.get(key)
+    if hit is not None:
+        return copy.deepcopy(hit)
+    info = _probe_file(p, st, timeout)
+    if not info.error:
+        if len(_PROBE_CACHE) >= _PROBE_CACHE_MAX:
+            _PROBE_CACHE.clear()
+        _PROBE_CACHE[key] = copy.deepcopy(info)
+    return info
+
+
+def _probe_file(p: Path, st, timeout: int) -> MediaInfo:
     info = MediaInfo(path=str(p), name=p.name, size=st.st_size, mtime=st.st_mtime)
     cmd = [ffprobe_path(), "-v", "error", "-print_format", "json",
            "-show_format", "-show_streams", str(p)]

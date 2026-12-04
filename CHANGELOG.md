@@ -4,6 +4,12 @@ Each release's section is what the app shows under "What's new" when it offers t
 update. Add a `## <version>` section here before pushing the version tag (see
 [docs/RELEASING.md](docs/RELEASING.md)); the release build stops if it is missing.
 
+## 2.1.4
+
+- **Informal: a second camera tidies the first.** When clips are added to a session whose clips were filed in the session folder itself (one camera), and the new ones go to a camera folder, the earlier clips now move into Cam-01, renamed Cam-01 … Clip-001 in recording order. Same drive, so nothing is copied; every move shows on the Copy page first. Works with Import camera card, Add files, Add a folder and Clips only.
+- **Build plan and Import camera card are faster.** Each clip is read once while the app is open, instead of again on every plan and rebuild. A changed file is read again.
+- **Session folder "Access is denied".** The rename now waits up to about 15 seconds for Explorer's thumbnails and the virus scan to let go. If the folder is still open, the copy's result names what has it open (e.g. VLC, Explorer windows) and offers **Rename now** and **Close application(s) & rename** — no need to copy again. Explorer windows move to the folder above; other programs are asked to close as their own close button would, so nothing is forced.
+
 ## 2.1.3
 
 - **Backup columns in the Event schedule and the Report:** Vatsalya Backup, Amba Video Backup, HDD Backup and Disaster Recovery Backup, typed in at archive time with the team's drive names. Each is editable, suggests the names already used (the app's own list), and has a filter. Both Save .xlsx and Save as Excel include them for upload to Frappe. A cell the schedule leaves empty is not a difference from Frappe; a different drive is.

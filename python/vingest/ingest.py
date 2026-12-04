@@ -39,6 +39,72 @@ def _clip_files(folder) -> list:
     return out
 
 
+def rename_retrying(src: Path, dst: Path, wait: float = 15.0) -> None:
+    """Rename a folder, trying again for up to `wait` seconds while Windows says
+    it is in use ([WinError 5] Access is denied / [WinError 32]). Right after a
+    copy, Explorer's thumbnails and the virus scanner open the new files for a
+    moment; that usually clears in a few seconds. Anything else fails at once."""
+    deadline = time.monotonic() + max(0.0, wait)
+    while True:
+        try:
+            src.rename(dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        except OSError as e:
+            if getattr(e, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
+                raise
+        time.sleep(0.5)
+
+
+def _regroup_root_clips(plan, session: Path, title: str, cam_folder_name) -> None:
+    """Move an Informal session's Root clips into Cam-01 when this plan files
+    clips into a camera folder and none into Root (see build_plan)."""
+    new = [i for i in plan.items if i.kind == "clip"]
+    if not new or any((i.cam or 0) <= 0 for i in new) or not session.is_dir():
+        return
+    try:
+        root = [f for f in session.iterdir() if f.is_file() and not f.name.startswith(".")
+                and f.suffix.lower() in CLIP_COUNT_EXTS]
+    except OSError:
+        return
+    if not root:
+        return
+
+    def mtime(f):
+        try:
+            return f.stat().st_mtime
+        except OSError:
+            return float("inf")
+    root.sort(key=lambda f: (mtime(f), f.name.lower()))
+    cam1 = cam_folder_name(1)
+    cam1_dir = session / cam1
+    try:
+        filed = [naming.informal_clip_index(f.name) for f in cam1_dir.iterdir() if f.is_file()] \
+            if cam1_dir.is_dir() else []
+    except OSError:
+        filed = []
+    start = max([n for n in filed if n], default=0)
+    # New clips bound for Cam-01 in this plan were numbered after its own; the
+    # moved ones were recorded before them, so they take the earlier numbers.
+    for item in new:
+        idx = naming.informal_clip_index(Path(item.dst).name)
+        if item.cam == 1 and idx and idx > start:
+            name = naming.informal_clip_name(title, cam1, idx + len(root), Path(item.dst).suffix)
+            item.dst = str(Path(item.dst).with_name(name))
+            item.final_dst = str(Path(item.final_dst or item.dst).with_name(name))
+    for k, f in enumerate(root, start + 1):
+        dst = cam1_dir / naming.informal_clip_name(title, cam1, k, f.suffix)
+        try:
+            size = f.stat().st_size
+        except OSError:
+            size = 0
+        plan.items.append(PlanItem(src=str(f), dst=str(dst), final_dst=str(dst), size=size,
+                                   kind="regroup", cam=1, duration=None, codec="",
+                                   original_name=f.name))
+
+
 def _apply_lone_clip_rule(plan, session: Path, title: str, overrides: dict) -> None:
     """A session's only clip carries no number ("Event Name.mp4", no "Clip-001"),
     matching its folder, which carries no Clips- count. When later clips join a
@@ -60,6 +126,8 @@ def _apply_lone_clip_rule(plan, session: Path, title: str, overrides: dict) -> N
 
     if len(existing) == 1 and new:
         filed = existing[0]
+        if any(i.src == str(filed) for i in plan.items):
+            return            # already moving (into Cam-01), under its new number
         cam_folder = filed.parent.name if filed.parent != session else ""
         if filed.stem.lower() == naming.informal_clip_name(title, cam_folder, None).lower():
             numbered = naming.informal_clip_name(title, cam_folder, 1, filed.suffix)
@@ -675,6 +743,17 @@ def build_plan(spec: dict, progress=None) -> dict:
         except OSError:
             plan.master_present = False
 
+        # Informal, one camera so far: its clips were filed in the session folder
+        # itself (Root). Once this backup files clips into a camera folder, the
+        # session has more than one camera, so the Root clips move into Cam-01
+        # (renamed Cam-01 … Clip-001 by recording time) instead of staying loose
+        # beside Cam-02. Same drive, so a move, never a copy. Whatever way the new
+        # clips came (card import, Add files/folder, Clips only), the rule is the
+        # same; when the new clips go to Root too, nothing moves.
+        if rename_camera_clips and direct_camera_folders:
+            _regroup_root_clips(plan, Path(staging_path), t.get("clip_title") or session_folder,
+                                cam_folder_name)
+
         if rename_camera_clips:
             _apply_lone_clip_rule(plan, Path(staging_path),
                                   t.get("clip_title") or session_folder,
@@ -1108,7 +1187,9 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
         final = Path(target["session_path"])
         record = {"role": target.get("role"), "source": target.get("source_root"),
                   "from": target.get("rename_from"),
-                  "to": target.get("rename_to"), "done": False, "message": ""}
+                  "to": target.get("rename_to"), "done": False, "message": "",
+                  # Full paths, so Rename now can finish it later without a new copy.
+                  "from_path": str(staging), "to_path": str(final), "locked": False}
         if cancelled or errors:
             record["message"] = ("Left as-is: the copy did not finish cleanly, so the "
                                  "folder keeps its original name.")
@@ -1121,10 +1202,13 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
             errors.append(record["message"])
         else:
             try:
-                staging.rename(final)
+                rename_retrying(staging, final)
                 record["done"] = True
             except OSError as e:
-                record["message"] = f"Could not rename the session folder: {e}"
+                record["locked"] = isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32)
+                record["message"] = (f"Could not rename the session folder: {e}" if not record["locked"] else
+                                     "The session folder is open in another program, so it keeps its old name. "
+                                     "Close what has it open, then press Rename now.")
                 errors.append(record["message"])
         renames.append(record)
 

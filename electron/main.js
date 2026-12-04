@@ -15,6 +15,7 @@ const { writeAtomic } = require('./sync/vault');
 const { createUpdater } = require('./updater');
 const { teamServerStatus } = require('./team-server');
 const eject = require('./eject');
+const folderLock = require('./folder-lock');
 app.setName('AV Backup');
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
@@ -379,6 +380,9 @@ handle('eject:drives', async (_e, drives, notes) => {
   return results;
 });
 handle('eject:shortcut', () => ejectAccelerator);
+// A session folder that would not rename: who holds it, and letting it go (Windows).
+handle('folder:holders', (_e, folder) => folderLock.holders(folder));
+handle('folder:release', (_e, folder) => folderLock.release(folder));
 
 handle('shell:reveal', (_e, p) => {
   fs.existsSync(p) ? shell.showItemInFolder(p) : shell.openPath(path.dirname(p));

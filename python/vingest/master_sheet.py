@@ -35,7 +35,7 @@ COLUMNS = ["ID", "Folder/DVCAM No.", "Format", "Session Time/No.", "Author",
            "Satsang Type", "Full Date", "Duration", "Activity", "Place Details",
            "Topic/Description", "No of clips", "No of cameras",
            "Event Type (Event/Category)", "Language Type (Language)", "Geolocation",
-           "Vatsalya Backup", "Amba Video Backup", "HDD Backup", "Disaster Recovery Backup"]
+           "Vatsalya Bkp Device", "Amba Video Bkp Device", "HDD Bkp Device", "Off-Site Bkp Device"]
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 

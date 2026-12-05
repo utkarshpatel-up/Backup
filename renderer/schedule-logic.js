@@ -18,12 +18,17 @@
     'Satsang Type', 'Full Date', 'Duration', 'Activity', 'Place Details',
     'Topic/Description', 'No of clips', 'No of cameras',
     'Event Type (Event/Category)', 'Language Type (Language)', 'Geolocation',
-    'Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup'];
+    'Vatsalya Bkp Device', 'Amba Video Bkp Device', 'HDD Bkp Device', 'Off-Site Bkp Device'];
 
   // Where a session is archived: the team's name for each backup drive, typed in
-  // by hand at archive time ('DD MASTER SSD - 123'). Frappe's columns, in its order.
+  // by hand at archive time ('DD MASTER SSD - 123'). [key, name shown in the app].
   const BACKUP_COLUMNS = [['backupVatsalya', 'Vatsalya Backup'], ['backupAmba', 'Amba Video Backup'],
     ['backupHdd', 'HDD Backup'], ['backupDr', 'Disaster Recovery Backup']];
+  // The same columns in a saved Excel sheet: Frappe's names, exactly as its Raw
+  // Satsang Master import template has them. Any other name is refused there
+  // ("Cannot match column … with any field").
+  const BACKUP_EXPORT = { backupVatsalya: 'Vatsalya Bkp Device', backupAmba: 'Amba Video Bkp Device',
+    backupHdd: 'HDD Bkp Device', backupDr: 'Off-Site Bkp Device' };
   const BACKUP_KEYS = BACKUP_COLUMNS.map(([k]) => k);
 
   /* ------------------------------------------------------------ dates */
@@ -1229,7 +1234,8 @@
     place: [/^place detail/],
     topic: [/^topic/],
     remarks: [/^remarks?$/],
-    backupVatsalya: [/^vatsalya/], backupAmba: [/^amba/], backupHdd: [/^hdd backup/], backupDr: [/^disaster/],
+    // Frappe's names ('HDD Bkp Device', 'Off-Site Bkp Device'), and 2.1.3–2.1.4's ('HDD Backup', 'Disaster Recovery Backup').
+    backupVatsalya: [/^vatsalya/], backupAmba: [/^amba/], backupHdd: [/^hdd b(ac)?ku?p/], backupDr: [/^off.?site/, /^disaster/],
     clips: [/^no\.? ?of clips$/, /^no o/],
     cameras: [/^no\.? ?of cameras$/],
     events: [/^event type/],
@@ -1440,7 +1446,7 @@
     ['State', 'state'], ['Country', 'country'], ['Place Detail', 'place'], ['Session', 'session'],
     ['Event Type', 'events'], ['Topic/Description', 'topic'], ['Language', 'languages'], ['Duration', 'duration'],
     ['No of clips', 'clips'], ['No of cameras', 'cameras'], ['Remarks', 'remarks'],
-    ...BACKUP_COLUMNS.map(([k, h]) => [h, k])];
+    ...BACKUP_KEYS.map((k) => [BACKUP_EXPORT[k], k])];
 
   /** How often each event was held with each other one: Map(lowercase event -> Map(event -> times)). */
   function eventPartners(records) {

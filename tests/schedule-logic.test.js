@@ -634,16 +634,25 @@ test('Gurupurnima, Janma Jayanti and Pranpratishtha are written short in folder 
 
 test('the four backup columns are read from Frappe, saved in both sheets, and compared only once the schedule fills them', () => {
   const head = ['Raw Video Id', 'Folder', 'Satsang Type', 'Session', 'Full Date', 'Duration', 'Remarks',
-    'Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup'];
+    'Vatsalya Bkp Device', 'Amba Video Bkp Device', 'HDD Bkp Device', 'Off-Site Bkp Device'];
   const [rec] = S.parseReport([head, ['DD-F-HD-3040-M', '3040', 'Formal', 'M', '2026-11-10', '01:30:20', '',
     'DD MASTER SSD - 123', 'DD MASTER - 113', 'DD MASTER HDD - 057', '']], []);
   assert.deepEqual([rec.backupVatsalya, rec.backupAmba, rec.backupHdd, rec.backupDr],
     ['DD MASTER SSD - 123', 'DD MASTER - 113', 'DD MASTER HDD - 057', undefined]);
 
+  // Sheets saved by 2.1.3–2.1.4, under the earlier names, still read the same.
+  const [old] = S.parseReport([['Raw Video Id', 'Folder', 'Satsang Type', 'Session', 'Full Date',
+    'Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup'],
+  ['DD-F-HD-3040-M', '3040', 'Formal', 'M', '2026-11-10', 'V-1', 'A-2', 'H-3', 'D-4']], []);
+  assert.deepEqual([old.backupVatsalya, old.backupAmba, old.backupHdd, old.backupDr], ['V-1', 'A-2', 'H-3', 'D-4']);
+
+  // Saved under Frappe's import template names; the app's own order and names are unchanged.
+  const frappe = ['Vatsalya Bkp Device', 'Amba Video Bkp Device', 'HDD Bkp Device', 'Off-Site Bkp Device'];
+  assert.deepEqual(S.BACKUP_COLUMNS.map(([, h]) => h), ['Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup']);
   const sheet = S.reportSheet([rec]);
-  assert.deepEqual(sheet.columns.slice(-4), ['Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup']);
+  assert.deepEqual(sheet.columns.slice(-4), frappe);
   assert.deepEqual(sheet.rows[0].slice(-4), ['DD MASTER SSD - 123', 'DD MASTER - 113', 'DD MASTER HDD - 057', '']);
-  assert.deepEqual(S.COLUMNS.slice(-4), ['Vatsalya Backup', 'Amba Video Backup', 'HDD Backup', 'Disaster Recovery Backup']);
+  assert.deepEqual(S.COLUMNS.slice(-4), frappe);
 
   // A schedule row not archived yet: its empty backup cells are not a difference from Frappe.
   const sched = { ...rec, source: 'schedule', backupVatsalya: '', backupAmba: '', backupHdd: '', backupDr: '' };

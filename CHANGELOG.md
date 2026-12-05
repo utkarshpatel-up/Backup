@@ -4,6 +4,10 @@ Each release's section is what the app shows under "What's new" when it offers t
 update. Add a `## <version>` section here before pushing the version tag (see
 [docs/RELEASING.md](docs/RELEASING.md)); the release build stops if it is missing.
 
+## 2.1.5
+
+- **Excel exports import into Frappe.** Save .xlsx (Event schedule) and Save as Excel (Report) now head the four backup columns with Frappe's own names: Vatsalya Bkp Device, Amba Video Bkp Device, HDD Bkp Device and Off-Site Bkp Device, so Frappe's Data Import matches them. The app itself still shows Vatsalya Backup, Amba Video Backup, HDD Backup and Disaster Recovery Backup, in the same order. Sheets saved by 2.1.3–2.1.4 under the old names still read back.
+
 ## 2.1.4
 
 - **Informal: a second camera tidies the first.** When clips are added to a session whose clips were filed in the session folder itself (one camera), and the new ones go to a camera folder, the earlier clips now move into Cam-01, renamed Cam-01 … Clip-001 in recording order. Same drive, so nothing is copied; every move shows on the Copy page first. Works with Import camera card, Add files, Add a folder and Clips only.

@@ -168,3 +168,20 @@ test('the Help page explains the scheme: picture, types, names, files, how-tos a
   assert.ok(html.includes('Ctrl+Alt+E') && html.includes('No of cameras is never compared'));
   assert.ok(!html.includes('help-rail'), 'no progress rail');
 });
+
+test('verification defaults to Balanced and remembers the last operator selection', () => {
+  const run = setup();
+  assert.equal(run('verificationMode()'), 'balanced');
+  run('window.localStorage = {setItem(k,v){this[k]=v},getItem(k){return this[k]}}; saveVerification("hash"); state.session = {}');
+  assert.equal(run('verificationMode()'), 'hash');
+  assert.equal(run('verificationPicker("copyVerify",verificationMode()).match(/<option/g).length'), 3);
+});
+
+test('incomplete runs cannot advance and cancelled checks render safely', () => {
+  const run = setup();
+  run('state.plan={};state.runResult={failed:0,errors:["rename"]};state.deep=state.pairVerify={cancelled:true}');
+  assert.equal(run('stepReady(4)'), false);
+  assert.match(run('renderDeepResult()'), /cancelled/);
+  assert.match(run('renderPairVerify()'), /cancelled/);
+  assert.match(run('runLabel({verify:"balanced",items:[{verification:"balanced"}]})'), /sampled/);
+});

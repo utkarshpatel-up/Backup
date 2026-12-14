@@ -91,6 +91,8 @@ def write_manifest(session_path: str | Path, plan: dict, result: dict,
             "duration_seconds": item.get("duration"),
             "duration_label": naming.fmt_duration(item.get("duration")),
             "codec": item.get("codec"),
+            "verification": item.get("verification"),
+            "digest": item.get("digest"),
             "status": item.get("status"),
             "message": item.get("message"),
             "source_path": item.get("src"),
@@ -98,7 +100,7 @@ def write_manifest(session_path: str | Path, plan: dict, result: dict,
         payload["files"].append(rec)
         rows.append(rec)
 
-    base = f"manifest {naming.fmt_date(stamp)} {stamp:%H%M%S}"
+    base = f"manifest {naming.fmt_date(stamp)} {stamp:%H%M%S-%f}"
     json_path = out_dir / f"{base}.json"
     csv_path = out_dir / f"{base}.csv"
     json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

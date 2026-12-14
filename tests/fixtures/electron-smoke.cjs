@@ -88,6 +88,27 @@ async function run() {
   assert.equal(await w.webContents.executeJavaScript('typeof window.api.pathForFile'), 'function');
   console.log(`PASS Electron ${process.versions.electron}: isolated local-mode startup and sandboxed preload`);
 
+  const sampleSource = path.join(dir, 'sample.mov');
+  fs.writeFileSync(sampleSource, 'sample bytes');
+  const spec = { targets: ['A', 'B'].map(role => ({
+    role, source_root: dir, dest_root: path.join(dir, role), session_name: 'Test session',
+    allow_no_master: true, cams: { 1: [sampleSource] },
+  })) };
+  const check = await w.webContents.executeJavaScript(`(async () => {
+    const plan = await call('build_plan', ${JSON.stringify(spec)});
+    const picker = document.createElement('div');
+    picker.innerHTML = verificationPicker('test', verificationMode());
+    const mode = picker.querySelector('select').value;
+    saveVerification('hash');
+    plan.verify = verificationMode();
+    const result = await call('execute_plan', {plan});
+    return [mode, plan.verify, result.completed, result.copied,
+      (await call('pending_backups')).length, runLabel(result)];
+  })()`);
+  assert.deepEqual(check, ['balanced', 'hash', true, 2, 0, 'Verified · full checksums matched']);
+  assert.equal(fs.readFileSync(sampleSource, 'utf8'), 'sample bytes');
+  console.log('PASS verification picker, dual-target backup and journal through real IPC');
+
   // The Account page on the real preload: drawn once, then left alone by a redraw, without touching the local profile.
   const account = await w.webContents.executeJavaScript(`showSync().then(() => {
     const page = document.querySelector('.sync-page'), advanced = document.getElementById('syncAdvanced');

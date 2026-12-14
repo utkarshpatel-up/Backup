@@ -129,6 +129,20 @@ copies preflight the full destination path (including temporary names) against
 260 characters and reject unsupported names before writing. Select a shorter
 output root or shorten the names if needed.
 
+**Verification** appears during setup and on the Copy preview. The app remembers
+the last selection on this computer. The first backup uses Balanced.
+
+| Mode | Checks on a new copy |
+| --- | --- |
+| Fast | File size |
+| Balanced | Size plus checksums of 4 MiB each at the beginning, middle and end. Files up to 12 MiB are read in full. |
+| Full | Size and full checksum of every copy. The source checksum is calculated in the copy stream. |
+
+Fast can miss same-size corruption. Balanced can miss changes outside the samples.
+Use Full when you need every byte checked. Same-volume relocations keep the original
+file and check its size. When two fresh destinations are on different volumes the
+engine can feed both from one read of the card and check both in parallel.
+
 **Start copy** is in the bottom bar on Copy. **Next** and the Verify step become
 available only after the current copy completes without failure or cancellation.
 
@@ -228,9 +242,16 @@ drives often write `.mov` and `.mp4` for one shot, so the extension is left out
 of the matching key and a difference is reported as information rather than a
 missing file. What it does check strictly is duration, presence and folder tree.
 
-**Re-running is safe.** The folder name is idempotent (see above), and files
-already present at the right size are skipped, so an interrupted transfer
-resumes rather than restarting.
+**Resuming an interrupted backup.** Reconnect the same cards and drives at the
+same paths. Select Resume backup or restart the app and choose Review backup.
+The local recovery record contains the approved plan, file identities and session
+selections. Nothing resumes without confirmation. Removing the record leaves media
+in place. A changed file or destination can require rebuilding the plan.
+
+Recovery works file by file. An interrupted file starts over. The engine checks
+existing copies against their sources with full checksums before skipping them in
+every mode. A conflicting destination is preserved. Review conflicts before retrying.
+A failed rename or manifest keeps the job incomplete.
 
 **The folder is renamed last, and only on success.** Renaming first would
 invalidate the source paths of everything inside it; renaming after a failure
@@ -240,8 +261,8 @@ verified. Cancel or fail partway and the folder keeps its original name, which
 is also the signal to run it again.
 
 **A cancelled copy leaves no half-file wearing a real name.** Files are written
-to `.vingest-part` and renamed only once complete and verified. In move mode,
-the original is deleted only after the copy verifies.
+to `.vingest-part` and published only after the selected checks pass.
+A retry cleans up temporary files belonging to that interrupted job.
 
 **An empty zip is not an empty import.** A structure template is nothing but
 folders, and zip archives store folders in two different ways — some write a
@@ -317,6 +338,8 @@ responsive.
 | `python/vingest/probe.py` | ffprobe wrapper, codec-family classification, role assignment |
 | `python/vingest/sources.py` | Volume detection (mac/Win/Linux), zip handling, eject |
 | `python/vingest/ingest.py` | Safe selection checks, plan building, copy execution |
+| `python/vingest/integrity.py` | Streaming copies, verification and exclusive file placement |
+| `python/vingest/recovery.py` | Recovery records and restart checks |
 | `python/vingest/compare.py` | Snapshots, fast comparison, checksum verification |
 | `python/vingest/hashing.py` | xxhash with a stdlib blake2b fallback |
 | `python/vingest/report.py` | Session manifests |

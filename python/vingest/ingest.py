@@ -10,6 +10,7 @@ GUI can show every destination path for approval first.
 from __future__ import annotations
 
 import datetime as _dt
+from uuid import uuid4
 import os
 import re
 import shutil
@@ -19,7 +20,7 @@ from dataclasses import dataclass, asdict, field
 from pathlib import Path
 
 from . import naming
-from .hashing import file_digest
+from .integrity import Cancelled, Copier, identical, identity, publish, temp_prefix, require_destination
 from .probe import MediaInfo, VIDEO_EXTS, is_junk, probe, scan_videos
 
 # Extensions that count toward an informal session folder's "Clips-NN" tally:
@@ -290,7 +291,7 @@ def _session_date(master: MediaInfo | None, override: str | None) -> _dt.date:
     return _dt.date.today()
 
 
-def build_plan(spec: dict, progress=None) -> dict:
+def build_plan(spec: dict, progress=None, should_cancel=None) -> dict:
     """Turn the GUI's selections into a full, reviewable copy plan.
 
     Two shapes of target are supported:
@@ -303,7 +304,7 @@ def build_plan(spec: dict, progress=None) -> dict:
       `dest_root`. Used when organising loose files that were never structured.
 
     `spec` keys: title, job_number, date (ISO, optional), mode (copy|move),
-    verify (none|size|hash), targets[] with role/source_root/dest_root/
+    verify (size|balanced|hash), targets[] with role/source_root/dest_root/
     session_source/master/cams{cam_index: [paths]}.
     """
     title = (spec.get("title") or "Untitled Session").strip()
@@ -594,16 +595,18 @@ def build_plan(spec: dict, progress=None) -> dict:
             # matches one of these is already filed: skip it instead of copying a
             # second "(2)" duplicate. A same-name clip of a DIFFERENT size is a
             # genuine clash and still deduped.
+            actual = {}
             on_disk: dict[str, int] = {}
             if cam_dir.is_dir():
                 for f in cam_dir.iterdir():
                     if f.is_file() and f.suffix.lower() in CLIP_COUNT_EXTS:
                         try:
+                            actual[f.name.lower()] = f
                             on_disk[f.name.lower()] = f.stat().st_size
                         except OSError:
                             on_disk[f.name.lower()] = -1
             # Informal destination names no longer contain the source filename.
-            # Match one-to-one by exact byte size inside the operator-assigned
+            # Match one-to-one by content inside the operator-assigned
             # camera folder, consuming each filed destination at most once. This
             # lets a rebuilt plan resume after interruption even when the prior
             # plan object is gone.
@@ -611,7 +614,7 @@ def build_plan(spec: dict, progress=None) -> dict:
             if rename_camera_clips:
                 for filename, size in on_disk.items():
                     if size >= 0:
-                        available_by_size.setdefault(size, []).append(cam_dir / filename)
+                        available_by_size.setdefault(size, []).append(actual[filename])
             existing_sequences = [naming.informal_clip_index(name)
                                   for name in on_disk]
             # A session's only clip was filed without a number; it becomes
@@ -643,11 +646,16 @@ def build_plan(spec: dict, progress=None) -> dict:
                     continue
                 info = get(p)
                 matching_destinations = available_by_size.get(info.size, [])
-                if matching_destinations:
-                    matched_destination = matching_destinations.pop(0)
+                matched_destination = next((f for f in matching_destinations
+                                            if identical(candidate, f, should_cancel)), None)
+                if matched_destination:
+                    matching_destinations.remove(matched_destination)
                     plan.existing_matches.append({
                         "src": p,
                         "dst": str(matched_destination),
+                        "skipped": skip_existing_by_size,
+                        "source_id": identity(candidate),
+                        "dest_id": identity(matched_destination),
                         "cam": cam_index,
                         "size": info.size,
                         "original_name": Path(p).name,
@@ -662,7 +670,12 @@ def build_plan(spec: dict, progress=None) -> dict:
                     next_sequence += 1
                 base_name = output_name(p, base_name)
                 already = on_disk.get(base_name.lower())
-                if already is not None and already == info.size:
+                if (not rename_camera_clips and already == info.size
+                        and identical(candidate, actual[base_name.lower()], should_cancel)):
+                    filed = actual[base_name.lower()]
+                    plan.existing_matches.append(dict(src=p, dst=str(filed), cam=cam_index,
+                        original_name=candidate.name, size=info.size, skipped=True,
+                        source_id=identity(candidate), dest_id=identity(filed)))
                     # This exact clip is already in the folder — don't recopy it
                     # (its own filed copy, or a re-inserted card). The existing_cams
                     # tally below still reports it as filed and kept.
@@ -829,12 +842,13 @@ def build_plan(spec: dict, progress=None) -> dict:
         targets_out.append(plan)
 
     return {
+        "run_id": uuid4().hex,
         "title": title,
         "job_number": job_number,
         "backup_type": spec.get("backup_type", "formal"),
         "windows_compatible": bool(spec.get("windows_compatible")),
         "mode": spec.get("mode", "copy"),
-        "verify": spec.get("verify", "size"),
+        "verify": spec.get("verify", "balanced"),
         "targets": [t.to_dict() for t in targets_out],
         "total_bytes": sum(t.total_bytes for t in targets_out),
         "item_count": sum(len(t.items) for t in targets_out),
@@ -913,35 +927,8 @@ def human(n: float) -> str:
 CHUNK = 8 * 1024 * 1024
 
 
-class Cancelled(Exception):
-    pass
-
-
-def _copy_with_progress(src: Path, dst: Path, on_chunk, should_cancel) -> int:
-    """Chunked copy so a 40 GB ProRes file still reports progress and cancels.
-
-    Writes to a .vingest-part file and renames on completion, so an interrupted
-    run never leaves a truncated file wearing the final name.
-    """
-    tmp = dst.with_name(dst.name + ".vingest-part")
-    copied = 0
-    with open(src, "rb") as fsrc, open(tmp, "wb") as fdst:
-        while True:
-            if should_cancel():
-                fdst.close()
-                tmp.unlink(missing_ok=True)
-                raise Cancelled()
-            buf = fsrc.read(CHUNK)
-            if not buf:
-                break
-            fdst.write(buf)
-            copied += len(buf)
-            on_chunk(len(buf))
-        fdst.flush()
-        os.fsync(fdst.fileno())
-    tmp.replace(dst)
-    shutil.copystat(src, dst, follow_symlinks=True)
-    return copied
+# Edit Copy performs its own verification after the transfer.
+_copy_with_progress = Copier("size").copy
 
 
 def validate_destination_paths(plan: dict) -> None:
@@ -955,7 +942,7 @@ def validate_destination_paths(plan: dict) -> None:
             for key in ("dst", "final_dst"):
                 if item.get(key):
                     dest = Path(item[key])
-                    paths.extend([dest, dest.with_name(dest.name + ".vingest-part")])
+                    paths.extend([dest, dest.with_name(temp_prefix(plan) + "xxxxxxxx.vingest-part")])
         for path in paths:
             for part in path.parts[1:]:
                 if len(part.encode("utf-16-le")) // 2 > 255 or len(part.encode("utf-8")) > 255:
@@ -965,13 +952,15 @@ def validate_destination_paths(plan: dict) -> None:
                                  f"Shorten the folder or filename.")
 
 
-def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
+def execute_plan(plan: dict, progress=None, should_cancel=None, checkpoint=None) -> dict:
     """Run a plan produced by build_plan. Safe to re-run: existing, verified
     destinations are skipped rather than recopied."""
     validate_destination_paths(plan)
     should_cancel = should_cancel or (lambda: False)
-    mode = plan.get("mode", "copy")
-    verify = plan.get("verify", "size")
+    verify = plan.get("verify", "balanced")
+    if verify not in ("size", "balanced", "hash"):
+        raise ValueError("Unknown verification mode")
+    copier = Copier(verify, temp_prefix(plan))
     total_bytes = plan.get("total_bytes", 0) or 1
     done_bytes = 0
     copied_bytes = 0        # bytes that were actually COPIED (relocations excluded)
@@ -1011,15 +1000,19 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
                 **kw,
             })
 
-    # A camera-card clip is filed to both SSDs, so one source has several
-    # destinations. Count them, so move mode copies to every drive before the
-    # source is deleted rather than losing it after the first.
     # How many destinations each source has, in total. A file with exactly one
     # destination on its own drive is relocated; a file bound for both SSDs is
     # copied to each. This count never changes as the run proceeds.
     import os as _os
     dest_count: dict[str, int] = {}
     for _t in plan.get("targets", []):
+        for match in _t.get("existing_matches", []):
+            if match.get("skipped"):
+                if (identity(Path(match["src"])) != match["source_id"]
+                        or identity(Path(match["dst"])) != match["dest_id"]):
+                    raise ValueError("A previously matched clip changed. Rebuild the plan.")
+                key = _os.path.normcase(match["src"])
+                dest_count[key] = dest_count.get(key, 0) + 1
         for _i in _t.get("items", []):
             key = _os.path.normcase(_i["src"])
             dest_count[key] = dest_count.get(key, 0) + 1
@@ -1030,6 +1023,8 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
     # total entirely rather than making the bar leap to 99% before a byte is
     # copied. The execution loop re-derives the same decision per item once the
     # destination folder exists; here the nearest existing ancestor stands in.
+    owners = {}
+    streams = {}
     relocate_by_id: dict[int, bool] = {}
     copy_total_bytes = 0
     for _t in plan.get("targets", []):
@@ -1038,14 +1033,27 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
             will_reloc = (dest_count.get(key, 1) == 1
                           and _same_volume(Path(_i["src"]).parent,
                                            _nearest_existing(Path(_i["dst"]).parent)))
+            owners[id(_i)] = _t
             relocate_by_id[id(_i)] = will_reloc
+            if will_reloc:
+                _i["relocating"] = True
             if not will_reloc:
+                streams.setdefault(key, []).append(_i)
                 copy_total_bytes += _i.get("size", 0)
     copy_total_bytes = copy_total_bytes or 1
 
     for target in plan.get("targets", []):
         staging_root = Path(target.get("staging_path") or target["session_path"])
+        if should_cancel():
+            cancelled = True
+            break
+        require_destination(target)
+        if target.get("volume") and identity(_nearest_existing(staging_root))[0] != target["volume"]:
+            raise OSError(f"Reconnect the original destination: {staging_root}")
         staging_root.mkdir(parents=True, exist_ok=True)
+        target["folder_id"] = identity(staging_root)[:2]
+        if checkpoint:
+            checkpoint()
         # An empty camera folder taking its camera's new name ("Cam-07" ->
         # "Cam-07 (Drone)"), or an empty duplicate of a folder that has it.
         for move in target.get("cam_renames", []):
@@ -1064,7 +1072,12 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
                 (staging_root / rel).mkdir(parents=True, exist_ok=True)
             except OSError as e:
                 errors.append(f"Could not create {rel}: {e}")
+
+    paired = set()
+    for target in plan.get("targets", []):
         for item in target["items"]:
+            if id(item) in paired:
+                continue
             # Checked per item, not just inside the copy loop: a same-volume move
             # never enters that loop, so Cancel would otherwise do nothing at all.
             if should_cancel():
@@ -1078,11 +1091,24 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
             src, dst = Path(item["src"]), Path(item["dst"])
             emit(current=src.name, target=target["role"])
             try:
+                require_destination(target)
                 dst.parent.mkdir(parents=True, exist_ok=True)
 
-                if dst.exists() and dst.stat().st_size == item["size"]:
+                if src.exists():
+                    if src.stat().st_size != item["size"]:
+                        raise OSError("Source size changed since planning")
+                    if item.get("source_id") and identity(src) != item["source_id"]:
+                        raise OSError("Source changed since planning")
+                    item["source_id"] = identity(src)
+                if dst.exists() or dst.is_symlink():
+                    moved = (not src.exists() and item.get("source_id") == identity(dst)
+                             and item.get("relocating") and not dst.is_symlink())
+                    if not moved and not identical(src, dst, should_cancel):
+                        raise OSError(f"Destination conflict at {dst}. Existing file left untouched")
+                    item["verification"] = "relocated" if moved or src.samefile(dst) else "hash"
+                    item.pop("digest", None)
                     item["status"] = "skipped"
-                    item["message"] = "Already present with matching size"
+                    item["message"] = "Already present and confirmed"
                     done_bytes += item["size"]
                     # An already-present copy still counts as copy progress, so the
                     # bar reaches 100% on a resumed run; a relocation never does.
@@ -1112,10 +1138,12 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
                 # single destination AND is already on that drive — the master.
                 # A clip bound for both SSDs is always COPIED, and no source is
                 # ever deleted: the camera cards are cleared by hand.
-                relocate = (dest_count.get(src_key, 1) == 1
-                            and _same_volume(src.parent, dst.parent))
+                require_destination(target)
+                relocate = relocate_by_id[id(item)] and _same_volume(src.parent, dst.parent)
                 if relocate:
-                    src.replace(dst)          # atomic within a volume
+                    item["relocating"] = True
+                    publish(src, dst)
+                    item["verification"] = "relocated"
                     done_bytes += item["size"]
                     problem = _verify_moved(dst, item["size"])
                 else:
@@ -1123,15 +1151,42 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
                     active_copy_started = _t0
                     active_copy_bytes = 0
                     try:
-                        _copy_with_progress(src, dst, on_chunk, should_cancel)
+                        group = streams.get(src_key, [])
+                        twin = group[1] if len(group) == 2 and group[0] is item else None
+                        second = None
+                        if twin and twin["size"] == item["size"]:
+                            require_destination(owners[id(twin)])
+                            other = Path(twin["dst"])
+                            if (not other.exists() and not other.is_symlink()
+                                    and not _same_volume(dst.parent, _nearest_existing(other.parent))
+                                    and twin.get("source_id", item["source_id"]) == item["source_id"]):
+                                other.parent.mkdir(parents=True, exist_ok=True)
+                                second = other
+                        if second or verify != "size" or checkpoint:
+                            def verifying():
+                                emit(current=f"Checking {src.name}", target=target["role"])
+                            copier.copy(src, dst, on_chunk, should_cancel, second, verifying)
+                        else:
+                            _copy_with_progress(src, dst, on_chunk, should_cancel)
+                        if verify != "size":
+                            item["digest"] = copier.last_digest
+                            if second:
+                                twin["digest"] = copier.last_digest
                     finally:
                         _elapsed = time.time() - _t0
                         active_copy_started = None
                         active_copy_bytes = 0
                     copy_seconds += _elapsed
+                    if second:
+                        twin.update(status="done", message="copied", verification=verify)
+                        results.append(twin)
+                        paired.add(id(twin))
+                        copied_bytes += twin["size"]
+                        copy_done_bytes += twin["size"]
                     copied_bytes += item["size"]
                     copy_done_bytes += item["size"]
-                    problem = _verify(src, dst, verify)
+                    item["verification"] = verify
+                    problem = _verify_moved(dst, item["size"])
 
                 if problem:
                     item["status"] = "failed"
@@ -1150,6 +1205,8 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
                 item["message"] = str(e)
                 errors.append(f"{src.name}: {e}")
             results.append(item)
+
+    cancelled = cancelled or should_cancel()
 
     # Informal folders carry a "Clips-NN" tally of the clips they hold. Now that
     # the copy has finished, count what actually landed on disk and set that
@@ -1179,6 +1236,8 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
     # The folder rename happens last, and only if every file landed. Renaming
     # first would invalidate the source paths of anything living inside it, and
     # renaming after a failure would label an incomplete folder as finished.
+    if checkpoint:
+        checkpoint()
     renames = []
     for target in plan.get("targets", []):
         if not target.get("rename_to"):
@@ -1195,6 +1254,7 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
                                  "folder keeps its original name.")
         elif not staging.exists():
             record["message"] = "Source folder no longer exists"
+            errors.append(record["message"])
         elif staging == final:
             record["done"] = True
         elif final.exists():
@@ -1202,6 +1262,7 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
             errors.append(record["message"])
         else:
             try:
+                require_destination(target)
                 rename_retrying(staging, final)
                 record["done"] = True
             except OSError as e:
@@ -1215,20 +1276,37 @@ def execute_plan(plan: dict, progress=None, should_cancel=None) -> dict:
     # Report the post-rename location, which is what the operator will look for.
     # Key by source path, not role — two drives can share a codec role, and only
     # the one whose folder actually renamed should have its items relocated.
-    renamed_sources = {r.get("source") for r in renames if r["done"]}
+    renamed_sources = {r.get("from_path") for r in renames if r["done"]}
     for target in plan.get("targets", []):
-        if target.get("source_root") not in renamed_sources:
+        if target.get("staging_path") not in renamed_sources:
             continue
         for item in target.get("items", []):
             if item.get("final_dst"):
                 item["dst"] = item["final_dst"]
 
+    for target in plan.get("targets", []):
+        for match in target.get("existing_matches", []):
+            if not match.get("skipped"):
+                continue
+            dst = Path(match["dst"])
+            # An existing lone clip can be renumbered when more clips join it.
+            for item in target["items"]:
+                if Path(item["src"]) == dst and item.get("verification") == "relocated":
+                    dst = Path(item["dst"])
+                    break
+            else:
+                if target.get("staging_path") in renamed_sources:
+                    dst = Path(target["session_path"]) / dst.relative_to(target["staging_path"])
+            match["final_dst"] = str(dst)
+            results.append(dict(match, dst=str(dst), kind="clip", status="skipped",
+                                verification="hash", message="Already present and confirmed"))
     ok = sum(1 for i in results if i["status"] == "done")
     return {
-        "completed": not cancelled,
+        "completed": not cancelled and not errors,
+        "verify": verify,
         "cancelled": cancelled,
         "copied": ok,
-        "skipped": sum(1 for i in results if i["status"] == "skipped"),
+        "skipped": sum(1 for i in results if i["status"] == "skipped" and i.get("message") != "Cancelled"),
         "failed": sum(1 for i in results if i["status"] == "failed"),
         "bytes": done_bytes,
         "copied_bytes": copied_bytes,
@@ -1249,22 +1327,6 @@ def _verify_moved(dst: Path, expected: int) -> str | None:
         return f"Moved file is missing: {e}"
     return None if size == expected else \
         f"Moved file is {size} bytes, expected {expected}"
-
-
-def _verify(src: Path, dst: Path, mode: str) -> str | None:
-    """Return a problem description, or None when the copy checks out."""
-    if mode == "none":
-        return None
-    try:
-        s, d = src.stat().st_size, dst.stat().st_size
-    except OSError as e:
-        return f"Could not stat copy: {e}"
-    if s != d:
-        return f"Size mismatch: source {s} vs copy {d}"
-    if mode == "hash":
-        if file_digest(src) != file_digest(dst):
-            return "Checksum mismatch — the copy is not bit-identical"
-    return None
 
 
 def suggest_cam_groups(files: list[dict], gap_minutes: float = 45.0) -> dict:

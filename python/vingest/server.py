@@ -20,6 +20,8 @@ from pathlib import Path
 
 from . import (__version__, compare, edit_copy, ingest, master_sheet, naming,
                organize, probe, report, sources, structure, verify_csv)
+from . import recovery
+from .integrity import require_destination
 from .hashing import algorithm
 
 _LOCK = threading.Lock()
@@ -256,28 +258,75 @@ def m_preview_name(p, _id):
 
 
 def m_build_plan(p, req_id):
-    return ingest.build_plan(p, _progress(req_id))
+    try:
+        return recovery.capture(ingest.build_plan(p, _progress(req_id), _cancelled(req_id)))
+    except ingest.Cancelled:
+        raise ValueError("Plan cancelled") from None
+
+
+def m_pending_backups(p, _id):
+    return recovery.pending(p["journal_dir"])
+
+
+def m_forget_backup(p, _id):
+    recovery.journal_path(p["journal_dir"], p["run_id"]).unlink(missing_ok=True)
+    return True
+
+
+_RUN = threading.Lock()
 
 
 def m_execute_plan(p, req_id):
+    if not _RUN.acquire(blocking=False):
+        raise RuntimeError("A backup is already running")
+    try:
+        return _execute(p, req_id)
+    finally:
+        _RUN.release()
+
+
+def _execute(p, req_id):
     plan = p["plan"]
-    result = ingest.execute_plan(plan, _progress(req_id), _cancelled(req_id))
+    save = None
+    if p.get("journal_dir") and plan.get("run_id"):
+        path = recovery.journal_path(p["journal_dir"], plan["run_id"])
+        resuming = path.exists()
+        if resuming:
+            plan = json.loads(path.read_text(encoding="utf8"))["plan"]
+        recovery.prepare(plan)
+        if resuming:
+            recovery.clean_interrupted(plan)
+
+        def save():
+            recovery.checkpoint(path, plan, p.get("context", {}))
+        save()
+    result = ingest.execute_plan(plan, _progress(req_id), _cancelled(req_id), save)
     manifests = []
     if p.get("write_manifest", True):
         for target in plan.get("targets", []):
             try:
                 rename = next((entry for entry in result.get("renames", [])
-                               if entry.get("role") == target.get("role")), None)
+                               if entry.get("from_path") == target.get("staging_path")), None)
                 # A failed/cancelled in-place run still lives under staging_path.
                 # Never create its completed-looking final path just for a manifest.
                 manifest_root = (target.get("staging_path")
                                  if rename and not rename.get("done")
                                  else target["session_path"])
+                if not Path(manifest_root).is_dir():
+                    raise OSError(f"Session folder unavailable: {manifest_root}")
+                require_destination(target, manifest_root)
                 manifests.append(report.write_manifest(
                     manifest_root, plan, result, target))
             except (OSError, ValueError) as e:
                 result.setdefault("errors", []).append(f"Manifest failed: {e}")
+    result["completed"] = result["completed"] and not result["errors"]
     result["manifests"] = manifests
+    if save:
+        if result["completed"]:
+            path.unlink(missing_ok=True)
+        else:
+            save()
+        result["plan"] = plan
     return result
 
 
@@ -444,7 +493,10 @@ def m_verify_pairs(p, req_id):
             if sa != sb:
                 rec["detail"] = f"size differs by {abs(sa - sb)} bytes"
             elif mode == "hash":
-                ha, hb = file_digest(a), file_digest(b)
+                ha = file_digest(a, should_cancel=_cancelled(req_id))
+                hb = file_digest(b, should_cancel=_cancelled(req_id))
+                if not ha or not hb:
+                    return dict(cancelled=True, ok=False, results=results)
                 rec["match"] = ha == hb
                 rec["hash_a"], rec["hash_b"] = ha, hb
                 rec["detail"] = "checksums match" if rec["match"] else "checksums differ"
@@ -459,15 +511,18 @@ def m_verify_pairs(p, req_id):
         "checked": len(results),
         "results": results,
         "mismatched": [r for r in results if not r["match"]],
-        "ok": all(r["match"] for r in results),
+        "ok": bool(results) and all(r["match"] for r in results),
     }
 
 
 def m_deep_verify(p, req_id):
     pairs = p.get("pairs")
     if not pairs and p.get("roots") and len(p["roots"]) >= 2:
-        a = compare.snapshot(p["roots"][0], with_duration=False)
-        b = compare.snapshot(p["roots"][1], with_duration=False)
+        a = compare.snapshot(p["roots"][0], with_duration=False, should_cancel=_cancelled(req_id))
+        b = compare.snapshot(p["roots"][1], with_duration=False, should_cancel=_cancelled(req_id))
+        for snap in (a, b):
+            if snap.get("cancelled") or snap.get("error"):
+                return dict(ok=False, error=snap.get("error"), cancelled=bool(snap.get("cancelled")))
         pairs = compare.pair_for_verify(a, b)
     return compare.deep_verify([tuple(x) for x in (pairs or [])],
                                p.get("quick", False),

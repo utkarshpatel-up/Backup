@@ -62,6 +62,43 @@ const state = {
   editCopy: null,       // H264 MM Backup window (edit-copy-ui.js): {open, jobNumber, sessionName, source, dest, plan, result}
 };
 
+const verificationModes = {
+  size: 'Fast · file size',
+  balanced: 'Balanced · size + beginning, middle and end',
+  hash: 'Full · checksum every copied byte',
+};
+
+function verificationMode() {
+  const mode = state.session.verify || window.localStorage?.getItem('backupVerification');
+  return Object.hasOwn(verificationModes, mode) ? mode : 'balanced';
+}
+
+function verificationPicker(id, mode) {
+  return `<label class="field"><span>Verification</span>
+    <select id="${id}">${Object.entries(verificationModes).map(([key, label]) =>
+      `<option value="${key}" ${key === mode ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    <small class="hint">Only Full reads every byte of large copies. Existing duplicates require a full match in every mode. Same-drive moves are checked by size.</small>
+  </label>`;
+}
+
+function saveVerification(mode) {
+  state.session.verify = mode;
+  window.localStorage?.setItem('backupVerification', mode);
+}
+
+function finished(r) {
+  return !!r && r.completed !== false && !r.failed && !r.cancelled && !r.errors?.length;
+}
+
+function runLabel(r) {
+  if (r.cancelled) return 'Cancelled';
+  if (!finished(r)) return r.failed ? 'Failed' : 'Incomplete';
+  const checks = (r.items || []).filter(i => i.verification && i.verification !== 'relocated');
+  if (!checks.length) return 'Filing complete · no new copies';
+  if (checks.every(i => i.verification === 'hash')) return 'Verified · full checksums matched';
+  return r.verify === 'balanced' ? 'Copied · sampled checks passed' : 'Copied · sizes matched';
+}
+
 const STEPS = [
   { key: 'sources', label: 'Sources', title: 'Sources',
     hint: 'Import the structure zip, then add the drives holding the footage and set where each one writes.' },
@@ -226,7 +263,7 @@ function stepReady(i) {
       ? selected(primarySource()).length > 0
       : chosenMasters().length > 0;
     case 4: return !!state.plan && !!state.runResult
-      && !state.runResult.failed && !state.runResult.cancelled;
+      && finished(state.runResult);
     default: return false;
   }
 }
@@ -1684,12 +1721,7 @@ function renderSession() {
       : `The master is <b>moved</b> into the folder — it is already on this drive,
          so it just relocates. Camera clips are <b>copied</b> to both SSDs. Nothing is ever
          deleted; clear the camera cards yourself when you are ready.`}</p>
-    <label class="field" style="max-width:340px"><span>Verification</span>
-      <select id="fVerify">
-        <option value="size">Size check (fast)</option>
-        <option value="hash">Checksum every file (bit-exact, slower)</option>
-        <option value="none">None</option>
-      </select></label>
+    ${verificationPicker('fVerify', verificationMode())}
     ${isInformal() ? '' : `<p class="hint" style="margin:0">Moving is the usual choice when the clips are already
       on the right drive and only need filing — copying leaves a second copy behind at the
       folder's top level.</p>`}
@@ -2191,12 +2223,7 @@ function renderTemplateFolder(src) {
       : `The master is <b>moved</b> into the folder — it is already on this drive,
          so it just relocates. Camera clips are <b>copied</b> to both SSDs. Nothing is ever
          deleted; clear the camera cards yourself when you are ready.`}</p>
-    <label class="field" style="max-width:340px"><span>Verification</span>
-      <select id="fVerify">
-        <option value="size">Size check (fast)</option>
-        <option value="hash">Checksum every file (bit-exact, slower)</option>
-        <option value="none">None</option>
-      </select></label>
+    ${verificationPicker('fVerify', verificationMode())}
   </div>`;
 }
 
@@ -2417,9 +2444,9 @@ function wireSession() {
   }));
 
   if ($('fVerify')) {
-    $('fVerify').value = state.session.verify || 'size';
+    $('fVerify').value = verificationMode();
     $('fVerify').addEventListener('change', (e) => {
-      state.session.verify = e.target.value; state.plan = null; state.namingPreview = null;
+      saveVerification(e.target.value); state.plan = null; state.namingPreview = null;
     });
   }
 }
@@ -3208,7 +3235,7 @@ function buildSpec() {
     date: state.session.date || undefined,
     add_date: state.session.addDate !== false,
     mode: 'copy',   // retained for the manifest; the engine relocates or copies automatically
-    verify: state.session.verify || 'size',
+    verify: verificationMode(),
     backup_type: state.backupType,
     windows_compatible: window.api.platform === 'win32',
     targets,
@@ -3300,7 +3327,7 @@ function renderCopy() {
               + `${fmtBytes(p.targets[0].total_bytes)} per drive`
             : `<b>${p.item_count} file(s) to file</b> · ${fmtBytes(p.total_bytes)}`;
         })()} ·
-          ${isInformal() ? 'camera clips arranged and renamed' : 'master moved · clips copied'} · verify <b>${esc(p.verify)}</b>
+          ${isInformal() ? 'camera clips arranged and renamed' : 'master moved · clips copied'} · ${esc(verificationModes[p.verify])}
           ${(p.renames || []).length ? `· <b>${p.renames.length} folder rename(s)</b>` : ''}
           <br><span class="hint">Only the clips you assigned on the Cameras page are
             included — anything on Skip is untouched.${isInformal()
@@ -3320,12 +3347,13 @@ function renderCopy() {
         <input type="checkbox" id="fSkipExistingBySize" style="width:auto;margin-top:3px"
           ${state.skipExistingBySize ? 'checked' : ''} />
         <span><b>Skip ${existingMatches.length} matching source clip${existingMatches.length === 1 ? '' : 's'} already filed.</b><br>
-          <span class="hint">Each match is one-to-one, inside its assigned Cam folder, using the exact byte size.
+          <span class="hint">Each match is one-to-one, inside its assigned Cam folder, confirmed by full checksum.
           ${state.skipExistingBySize
             ? ` Only ${p.item_count} unmatched clip${p.item_count === 1 ? '' : 's'} will be copied.`
             : ' All assigned clips are currently included; check this option to skip the matches.'}</span></span>
       </label>
     </div>` : ''}
+    ${!state.runResult && !state.recovering ? verificationPicker('copyVerify', p.verify) : ''}
     ${status}
     ${emptyNotice}
     ${trees}`;
@@ -3425,11 +3453,12 @@ function camGroups(t) {
 
 function renderRunResult() {
   const r = state.runResult;
-  const kind = r.failed ? 'err' : r.cancelled ? 'warn' : 'ok';
+  const kind = r.cancelled ? 'warn' : !finished(r) ? 'err' : runLabel(r).startsWith('Verified') ? 'ok' : 'info';
   return `<div class="card">
     <div class="note ${kind}">
-      <b>${r.cancelled ? 'Cancelled.' : r.failed ? 'Finished with errors.' : 'Done.'}</b>
+      <b>${runLabel(r)}</b>
       ${r.copied} filed, ${r.skipped} already present, ${r.failed} failed ·
+      ${(r.items || []).some(i => i.verification === 'relocated') ? 'Same-drive moves checked by size ·' : ''}
       ${fmtBytes(r.bytes)} in ${r.seconds}s${
         r.copied_bytes && r.copy_seconds > 0
           ? ` · copied ${fmtBytes(r.copied_bytes)} at ${fmtBytes(r.rate_bps)}/s`
@@ -3438,7 +3467,7 @@ function renderRunResult() {
             : ` (masters relocated instantly, not counted)`)
           : ''}
     </div>
-    ${r.cancelled || r.failed ? `<div class="note info">
+    ${!finished(r) ? `<div class="note info">
       The approved plan is retained. Files already completed are kept, and <b>Start copy</b>
       safely resumes only the remaining work before you swap another card.</div>` : ''}
     ${(r.renames || []).map((rn, i) => (!rn.done && rn.locked ? lockedRenameHtml(rn, i) : `<div class="note ${rn.done ? 'ok' : 'warn'}">
@@ -3462,7 +3491,7 @@ function renderRunResult() {
       ${state.plan.targets.map((t) => `<button class="sm" data-reveal="${esc(t.session_path)}">
         Reveal ${esc(t.role)} folder</button>`).join('')}
       <div class="spacer"></div>
-      <button class="sm primary" id="btnGoVerify">${isInformal() ? 'Verify the filed clips' : 'Compare the copies'} →</button>
+      <button class="sm primary" id="btnGoVerify" ${finished(r) ? '' : 'disabled'}>${isInformal() ? 'Verify the filed clips' : 'Compare the copies'} →</button>
     </div>
   </div>`;
 }
@@ -3534,13 +3563,18 @@ function finderGroups() {
 }
 
 function wireCopy() {
+  $('copyVerify')?.addEventListener('change', e => {
+    saveVerification(e.target.value);
+    state.plan.verify = e.target.value;
+    render();
+  });
   $('btnPlan')?.addEventListener('click', doPlan);
   $('btnReplan')?.addEventListener('click', doPlan);
   // Import a swapped-in card from the Copy step, then rebuild the plan so the new
   // clips appear in their cam folders. After a copy this files them straight into
   // the folders already on disk (buildSpec targets the filed session, no master).
   const importThenReplan = async () => {
-    if (state.runResult && (state.runResult.failed || state.runResult.cancelled)) {
+    if (state.runResult && !finished(state.runResult)) {
       toast('Resume the unfinished copy before changing cards.', 'warn');
       return;
     }
@@ -3628,6 +3662,7 @@ async function doPlan() {
       throw new Error(`Safety check stopped the plan: ${unexpected.length} camera clip(s) `
         + 'did not match the current Cameras-page selection. Refresh the cards and build again.');
     }
+    state.recovering = false;
     state.plan = nextPlan;
     render();
   } catch (e) { toast(e.message, 'err'); }
@@ -3699,8 +3734,36 @@ async function reconcileRunState(plan, result) {
   }
 }
 
+// Keep only the operator selections needed to review and resume a plan.
+function backupContext() {
+  return Object.fromEntries(['backupType', 'informalDest', 'sources', 'template', 'session',
+    'assign', 'masters', 'masterSource', 'camNames', 'clipNames', 'ceremonyNames', 'camCount',
+    'clipsOnly', 'filedSessions', 'scheduleRun', 'skipExistingBySize'].map(key => [key, state[key]]));
+}
+
+async function offerRecovery() {
+  for (const { plan, context } of await call('pending_backups')) {
+    const review = await window.api.confirm({
+      message: 'Review an unfinished backup?',
+      detail: [plan.title, ...plan.targets.map(t => t.session_path),
+        'Reconnect the original drives and cards. Review the plan before resuming.'].join('\n'),
+      confirmLabel: 'Review backup',
+    });
+    if (review) {
+      Object.assign(state, context, { plan, recovering: true, view: 'steps', step: 3 });
+      render();
+      return;
+    }
+    if (await window.api.confirm({ message: 'Remove this recovery record?',
+      detail: 'Files stay on disk. Cancel to keep this record for the next launch.',
+      confirmLabel: 'Remove record', danger: true })) {
+      await call('forget_backup', { run_id: plan.run_id });
+    }
+  }
+}
+
 async function doRun() {
-  const p = state.plan;
+  let p = state.plan;
   const full = p.targets.map((t) => t.space_error).filter(Boolean);
   if (full.length) {
     await window.api.confirm({ message: 'Not enough space to copy', detail: full.join('\n'),
@@ -3709,7 +3772,7 @@ async function doRun() {
   }
   const renames = (p.renames || []).map((r) => `\n  ${r.from}\n    ↳ ${r.to}`).join('');
   // A partial session may proceed, but only through an explicit confirm.
-  const check = sessionCheck();
+  const check = state.recovering ? null : sessionCheck();
   const missing = check ? check.missing : [];
   const ok = await window.api.confirm({
     message: p.item_count
@@ -3737,10 +3800,12 @@ async function doRun() {
   if (!ok) return;
   try {
     state.runResult = null;
-    state.runResult = await call('execute_plan', { plan: p, write_manifest: true },
+    state.runResult = await call('execute_plan', { plan: p, write_manifest: true, context: backupContext() },
       { label: 'Copying', uses: planPaths(p) });
     const r = state.runResult;
-    if (!r.failed && !r.cancelled) {
+    if (r.plan) p = state.plan = r.plan;
+    state.recovering = !finished(r);
+    if (finished(r)) {
       await reconcileRunState(p, r);
       // The masters are filed and the folders named; remember where, so adding a
       // camera afterwards goes straight into these folders without re-detection.
@@ -3777,8 +3842,7 @@ async function doRun() {
     }
     // A session folder left with its old name because it was open: say who has it.
     if ((r.renames || []).some((rn) => !rn.done && rn.locked)) lockedRenameCheck();
-    toast(r.failed ? `${r.failed} file(s) failed.` : `Copied ${r.copied} files.`,
-      r.failed ? 'err' : 'ok');
+    toast(runLabel(r), !finished(r) ? (r.cancelled ? 'warn' : 'err') : 'ok');
     render();
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -3797,8 +3861,14 @@ function cardCopyChecks() {
   if (!state.plan) return [];
   const out = [];
   for (const t of state.plan.targets) {
+    for (const match of t.existing_matches || []) {
+      if (match.skipped && pathKey(match.src) !== pathKey(match.final_dst || match.dst)) {
+        out.push({ name: match.original_name, role: t.role,
+          source: match.src, copy: match.final_dst || match.dst });
+      }
+    }
     for (const i of t.items) {
-      if (i.kind !== 'clip') continue;      // masters have no card source
+      if (i.kind !== 'clip' || i.verification === 'relocated') continue;
       out.push({ name: i.original_name, role: t.role,
         source: i.src, copy: i.final_dst || i.dst });
     }
@@ -3871,6 +3941,7 @@ function renderVerify() {
 /** Result card for the card→copy verification, with every check listed. */
 function renderPairVerify() {
   const v = state.pairVerify;
+  if (v.cancelled) return '<div class="note warn">Verification cancelled.</div>';
   const rows = (v.results || []).map((r) => `
     <tr>
       <td>${r.match ? '<span class="badge ok">match</span>'
@@ -3882,7 +3953,7 @@ function renderPairVerify() {
     </tr>`).join('');
   return `<div class="card">
     <div class="note ${v.ok ? 'ok' : 'err'}">
-      <b>${v.ok ? 'Every copy matches the camera card.'
+      <b>${v.ok ? (v.algorithm === 'size' ? 'File sizes match.' : 'Checksums match the camera card.')
                 : `${v.mismatched.length} of ${v.checked} ${v.checked === 1 ? 'copy doesn\'t' : 'copies don\'t'} match the card.`}</b>
       Checked by ${esc(v.algorithm)}.
     </div>
@@ -3891,7 +3962,7 @@ function renderPairVerify() {
         <th class="num">Card</th><th class="num">Copy</th><th>Result</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    ${v.ok ? `<p class="hint" style="margin:10px 0 0">${isInformal()
+    ${v.ok && v.algorithm !== 'size' ? `<p class="hint" style="margin:10px 0 0">${isInformal()
       ? 'Each checked file is identical to its available original.'
       : 'Each copied clip is identical to its camera-card original, so both SSDs are faithful, matching backups.'}</p>` : ''}
   </div>`;
@@ -3935,6 +4006,7 @@ function renderCompareResult() {
 
 function renderDeepResult() {
   const d = state.deep;
+  if (d.cancelled || d.error) return `<div class="note warn">${esc(d.error || 'Verification cancelled.')}</div>`;
   return `<div class="card">
     <h3>Checksum verification</h3>
     <div class="note ${d.ok ? 'ok' : 'err'}">
@@ -3956,7 +4028,8 @@ function wireVerify() {
           labels: checks.map((c) => `${c.name} → ${c.role}`) },
         { label: mode === 'hash' ? 'Checksumming against the card' : 'Verifying against the card',
           uses: checks.flatMap((c) => [c.source, c.copy]) });
-      toast(state.pairVerify.ok ? 'Every copy matches the camera card.'
+      if (state.pairVerify.cancelled) { render(); return; }
+      toast(state.pairVerify.ok ? (mode === 'size' ? 'File sizes match.' : 'Checksums match the card.')
         : `${state.pairVerify.mismatched.length} ${state.pairVerify.mismatched.length === 1 ? "copy doesn't" : "copies don't"} match the card.`,
         state.pairVerify.ok ? 'ok' : 'err');
       render();
@@ -3986,6 +4059,7 @@ function wireVerify() {
       state.deep = null;
       state.compare = await call('compare', { roots: state.compareRoots },
         { label: 'Comparing folders', uses: state.compareRoots.slice() });
+      if (state.compare.cancelled) { render(); return; }
       toast(state.compare.ok ? 'Folders match.' : 'Differences found — see the report.',
         state.compare.ok ? 'ok' : 'err');
       render();
@@ -4022,7 +4096,7 @@ function goStep(i) {
   }
   if (!stepReady(i)) return;
   if (state.step === 3 && i < 3 && state.runResult
-      && (state.runResult.failed || state.runResult.cancelled)) {
+      && !finished(state.runResult)) {
     toast('Resume the unfinished copy first.', 'warn');
     return;
   }
@@ -4233,7 +4307,7 @@ function renderFooter() {
     <div class="spacer"></div>
     <span class="hint" style="margin:0">${esc(footerHint())}</span>
     ${state.step === 3 && state.plan ? `<button class="primary" id="btnRun">
-      ${state.runResult ? 'Run again' : 'Start copy'}</button>` : ''}
+      ${finished(state.runResult) ? 'Run again' : state.runResult || state.recovering ? 'Resume backup' : 'Start copy'}</button>` : ''}
     ${state.step !== 3 || stepReady(4)
       ? `<button class="primary" id="btnNext" ${next ? '' : 'disabled'}>Next →</button>` : ''}`;
   $('btnRun')?.addEventListener('click', doRun);
@@ -4258,7 +4332,7 @@ function footerHint() {
       const n = selected(primarySource()).length;
       return n ? `${n} clip(s) included in backup` : 'No clips to include yet — import or add clips';
     }
-    case 3: return state.runResult ? 'Copy finished' : '';
+    case 3: return state.runResult ? runLabel(state.runResult) : '';
     default: return '';
   }
 }
@@ -4794,7 +4868,7 @@ async function lockedRename(i, closeApps) {
   for (const k of Object.keys(state.filedSessions || {})) state.filedSessions[k] = swap(state.filedSessions[k]);
   state.compareRoots = (state.compareRoots || []).map(swap);
   if (state.lockInfo) delete state.lockInfo[rn.from_path];
-  toast(`Folder renamed to ${rn.to}.`, 'ok');
+  toast(`Folder renamed to ${rn.to}. Resume backup to finish the checks and manifest.`, 'ok');
   render();
 }
 
@@ -4944,6 +5018,7 @@ if (typeof window.addEventListener === 'function') {
       : 'Engine ready · ffprobe missing';
     reportPreload();
     await rescanVolumes();
+    await offerRecovery().catch(e => toast(e.message, 'err'));
   } catch (e) {
     state.engine = { ready: false, info: null, error: e.message };
     $('engineDot').className = 'dot err';

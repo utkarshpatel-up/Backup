@@ -47,15 +47,16 @@ def file_digest(path: str | Path, on_chunk=None, should_cancel=None) -> str:
 
 
 def quick_digest(path: str | Path, sample: int = 4 * 1024 * 1024) -> str:
-    """Head + tail + size. Catches truncation and gross corruption in
-    milliseconds; use file_digest when the answer has to be certain."""
+    """Sample head, centre and tail. Read small clips once in full."""
     p = Path(path)
     size = p.stat().st_size
     h = _new()
     h.update(str(size).encode())
-    with open(p, "rb") as f:
-        h.update(f.read(sample))
-        if size > sample * 2:
-            f.seek(-sample, 2)
-            h.update(f.read(sample))
+    with p.open("rb") as f:
+        if size <= 3 * sample:
+            h.update(f.read(size))
+        else:
+            for offset in (0, (size - sample) // 2, size - sample):
+                f.seek(offset)
+                h.update(f.read(sample))
     return h.hexdigest()

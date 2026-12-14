@@ -4,6 +4,13 @@ Each release's section is what the app shows under "What's new" when it offers t
 update. Add a `## <version>` section here before pushing the version tag (see
 [docs/RELEASING.md](docs/RELEASING.md)); the release build stops if it is missing.
 
+## 2.2.0
+
+- **Choose a verification mode.** Balanced is the new default. It checks file size and samples the beginning, middle and end. Fast checks size only. Choose Full to verify every copied byte. The app remembers your choice. Same-drive moves are checked by size.
+- **Copy to two drives in parallel.** Compatible destinations can share one read from the camera card.
+- **Resume an interrupted backup.** Reconnect the original drives and cards, reopen AV Backup and review the saved plan. Interrupted files start over. Existing copies must match by content before they can be skipped.
+- **Protect existing footage.** Conflicting files are preserved. Cancelled checks, missing drives, failed folder renames and manifest errors no longer report a successful backup.
+
 ## 2.1.5
 
 - **Excel exports import into Frappe.** Save .xlsx (Event schedule) and Save as Excel (Report) now head the four backup columns with Frappe's own names: Vatsalya Bkp Device, Amba Video Bkp Device, HDD Bkp Device and Off-Site Bkp Device, so Frappe's Data Import matches them. The app itself still shows Vatsalya Backup, Amba Video Backup, HDD Backup and Disaster Recovery Backup, in the same order. Sheets saved by 2.1.3–2.1.4 under the old names still read back.

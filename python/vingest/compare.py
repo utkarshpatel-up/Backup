@@ -19,7 +19,7 @@ from .probe import is_junk, is_video, probe
 from .report import MANIFEST_DIR
 
 
-def _rel_key(root: Path, path: Path, taken: set[str] | None = None) -> str:
+def _rel_key(root: Path, path: Path, taken: dict | None = None) -> str:
     """Relative path used to line the same shot up across drives.
 
     The extension is left out of the key: the ProRes and H.265 recordings of one
@@ -42,13 +42,16 @@ def snapshot(root: str | Path, with_duration: bool = True,
              progress=None, should_cancel=None) -> dict:
     """Index one session folder (or card) for comparison."""
     root = Path(root)
-    if not root.exists():
-        return {"root": str(root), "error": "Path does not exist", "files": {}}
+    if not root.is_dir():
+        return {"root": str(root), "error": "Folder unavailable", "files": {}}
 
     files: dict[str, dict] = {}
     dirs: list[str] = []
     total = 0
-    for dirpath, dirnames, filenames in os.walk(root):
+    errors = []
+    for dirpath, dirnames, filenames in os.walk(root, onerror=errors.append):
+        if should_cancel and should_cancel():
+            return {"root": str(root), "cancelled": True, "files": files}
         d = Path(dirpath)
         # Manifests are per-run bookkeeping, not footage: they carry different
         # timestamps on each drive and would report as mismatches forever.
@@ -64,7 +67,8 @@ def snapshot(root: str | Path, with_duration: bool = True,
                 return {"root": str(root), "cancelled": True, "files": files}
             try:
                 st = p.stat()
-            except OSError:
+            except OSError as exc:
+                errors.append(exc)
                 continue
             entry = {
                 "name": fn,
@@ -84,13 +88,17 @@ def snapshot(root: str | Path, with_duration: bool = True,
                 info = probe(p)
                 entry["duration"] = info.duration
                 entry["codec"] = info.family
-            files[_rel_key(root, p, set(files))] = entry
+            key = _rel_key(root, p, files)
+            if key in files:
+                errors.append(f"Ambiguous comparison name: {p}")
+            files[key] = entry
             total += st.st_size
             if progress and len(files) % 10 == 0:
                 progress({"stage": "index", "root": str(root), "count": len(files)})
 
     return {
         "root": str(root),
+        **({"error": str(errors[0])} if errors else {}),
         "name": root.name,
         "dirs": sorted(dirs),
         "files": files,
@@ -105,6 +113,8 @@ def compare(snapshots: list[dict], duration_tol: float = 1.0,
     if len(snapshots) < 2:
         return {"error": "Need at least two sources to compare", "pairs": [], "ok": False}
 
+    if any(s.get("cancelled") for s in snapshots):
+        return dict(cancelled=True, error="Comparison cancelled", pairs=[], ok=False)
     invalid = [{"root": snap.get("root"), "error": snap.get("error")}
                for snap in snapshots if snap.get("error")]
     if invalid:
@@ -214,6 +224,8 @@ def deep_verify(pairs: list[tuple[str, str]], quick: bool = False,
     """
     out = []
     total = len(pairs)
+    if not total:
+        return dict(ok=False, checked=0, results=[], mismatched=[], error="No matching files to verify")
     for n, (a, b) in enumerate(pairs, 1):
         if should_cancel and should_cancel():
             return {"cancelled": True, "results": out, "algorithm": algorithm()}
@@ -221,8 +233,11 @@ def deep_verify(pairs: list[tuple[str, str]], quick: bool = False,
             progress({"stage": "verify", "done": n, "total": total,
                       "name": Path(a).name})
         try:
-            fn = quick_digest if quick else file_digest
-            ha, hb = fn(a), fn(b)
+            def checksum(path):
+                return quick_digest(path) if quick else file_digest(path, should_cancel=should_cancel)
+            ha, hb = checksum(a), checksum(b)
+            if not ha or not hb or (should_cancel and should_cancel()):
+                return dict(cancelled=True, ok=False, results=out)
             out.append({"a": a, "b": b, "hash_a": ha, "hash_b": hb,
                         "match": ha == hb})
         except OSError as e:

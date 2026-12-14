@@ -250,6 +250,9 @@ app.on('window-all-closed', () => {
 handle('py:call', async (_e, { method, params, id }) => {
   if (closer && closer.pending && method === 'execute_plan') return { ok: false, error: 'The app is preparing to close.' };
   try {
+    if (['execute_plan', 'pending_backups', 'forget_backup'].includes(method)) {
+      params = { ...params, journal_dir: path.join(app.getPath('userData'), 'backup-journals') };
+    }
     const result = await bridge.call(method, params, id);
     return { ok: true, result };
   } catch (err) {

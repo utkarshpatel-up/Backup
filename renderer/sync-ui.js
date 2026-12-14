@@ -98,7 +98,7 @@ async function syncRefresh() {
       const fresh = state.schedules.items[open];
       // What is on screen stays as it was (the "what was read" panel, the last undo);
       // everything else comes from the team's data, as a fresh object would.
-      const screen = Object.fromEntries(['showSource', 'undo'].filter((k) => k in kept).map((k) => [k, kept[k]]));
+      const screen = Object.fromEntries(['showSource', 'undo', 'importChecks'].filter((k) => k in kept).map((k) => [k, kept[k]]));
       for (const k of Object.keys(kept)) if (!(k in fresh)) delete kept[k];
       Object.assign(kept, fresh, screen);
       state.schedules.items[open] = kept;

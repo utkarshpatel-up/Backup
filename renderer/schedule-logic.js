@@ -275,11 +275,16 @@
   const RE_HEADER = /schedule|programme|કાર્યક્રમ|કાયક્રમ|કાયંક્રમ|कार्यक्रम/i;
 
   /** A section heading's city: "વલસાડ સત્સંગ કાર્યક્રમ" -> "વલસાડ". */
+  const localCities = new Map([
+    ['રાજકોટ', 'Rajkot'], ['દ્વારકા', 'Dwarka'], ['દ્દારકા', 'Dwarka'],
+    ['વલસાડ', 'Valsad'], ['આણંદ', 'Anand'], ['અડાલજ', 'Adalaj'],
+    ['વારાણસી', 'Varanasi'], ['ભાદરણ', 'Bhadran'],
+  ]);
   function cityFromHeading(text) {
     const first = String(text || '').split('\n')
       .find((l) => GUJ.test(l) || DEVA.test(l) || /[A-Za-z]{3}/.test(l)) || '';
     const words = cleanTitle(first).split(/\s+/).filter(Boolean);
-    return words.length && !RE_NOT_CITY.test(words[0]) ? words[0] : '';
+    return words.length && !RE_NOT_CITY.test(words[0]) ? localCities.get(words[0]) || words[0] : '';
   }
 
   /**
@@ -307,7 +312,7 @@
     const setVenue = (place) => {
       if (lastRow && !lastRow.ownPlace) {
         lastRow.place = place;
-        lastRow.city = '';
+        lastRow.city = [...localCities].find(([name]) => place.includes(name))?.[1] || '';
       } else {
         venue = place;
       }
@@ -376,7 +381,11 @@
       }
       const lines = titleText.split('\n').map(cleanTitle).filter(Boolean);
       const live = /\bL?IVE\b|\bLIVE|CVE\)/i.test(titleText);
-      const title = lines[0] || '';
+      const title = (lines[0] || '').replace(/સાનેરી સત્સંગ/u, 'સોનેરી સત્સંગ')
+        .replace(/પ્રશ્નોત્તરો/g, 'પ્રશ્નોત્તરી').replace(/ઝાંનલ શિબિર/g, 'ઝોનલ શિબિર');
+      // A named camp can follow a different city's venue without a new heading.
+      const camp = title.match(/^([A-Za-z]+|[અ-હ][\u0a80-\u0aff]+)\s+(?:zonal shibir|ઝોનલ શિબિર)/i);
+      if (!rowPlace && camp) rowPlace = localCities.get(camp[1]) || camp[1];
       const subtitle = lines.slice(1).join(' ');
       const rowText = filled.join(' | ').replace(/\n/g, ' ');
 
@@ -1135,6 +1144,8 @@
       }
       if (s.placeText && s.place && (s.place !== auto.place || (s.city && s.city !== auto.city))) {
         const i = mem.places.findIndex((p) => similarity(p.key, s.placeText) >= 0.92);
+        // A section city shared by later rows must not undo a venue correction.
+        if (i >= 0 && s.place === auto.place && mem.places[i].place !== auto.place) continue;
         if (i >= 0) mem.places.splice(i, 1);
         mem.places.unshift({ key: s.placeText, place: s.place, city: s.city || '',
           languages: (s.languages || []).slice() });
@@ -1568,7 +1579,49 @@
       (a.n === null) - (b.n === null) || (a.n === null ? 0 : sign * (a.n - b.n)) || a.i - b.i).map((x) => x.r);
   }
 
-  return { sortByRaw, COLUMNS, BACKUP_COLUMNS, findDates, findTime, cleanTitle, similarity, readRows, classify,
+  // Photos of a split poster share their header and venue context.
+  function readImports(parts) {
+    const groups = [];
+    for (const [index, rows] of parts.entries()) {
+      const read = readRows(rows);
+      if (!groups.length || read.header) groups.push({ rows: rows.slice(), read, index });
+      else {
+        const group = groups[groups.length - 1];
+        group.rows.push(...rows);
+        group.read = readRows(group.rows);
+      }
+    }
+    const reads = groups.map(g => ({ ...g.read, fileIndex: g.index }));
+    return { ...reads[0], entries: reads.flatMap(r => r.entries),
+      skipped: reads.flatMap(r => r.skipped), checks: compareImports(reads) };
+  }
+
+  // Compare imported rows before expanding all-day events into draft sessions.
+  function compareImports(reads) {
+    const seen = new Map();
+    const issues = [];
+    reads.forEach((read, index) => {
+      const file = read.fileIndex ?? index;
+      for (const entry of read.entries) {
+        const c = classify(entry);
+        const key = [entry.days.join(','), c.topic, c.activity, c.events.join(',')].join('|').toLowerCase();
+        const previous = seen.get(key) || [];
+        const slot = entry.start ? entry.start + '–' + entry.end : 'time unspecified';
+        const describe = [slot, c.city || c.place].filter(Boolean).join(' · ');
+        for (const other of previous) {
+          if (other.file === file) continue;
+          const label = other.describe === describe ? 'Possible duplicate' : 'Check conflicting details';
+          issues.push(label + ' · ' + toIndian(entry.days[0]) + ' · ' + c.topic
+            + ' · File ' + (other.file + 1) + ' (' + other.describe + ') / File ' + (file + 1) + ' (' + describe + ')');
+        }
+        previous.push({ file, describe });
+        seen.set(key, previous);
+      }
+    });
+    return issues;
+  }
+
+  return { readImports, compareImports, sortByRaw, COLUMNS, BACKUP_COLUMNS, findDates, findTime, cleanTitle, similarity, readRows, classify,
            draftSessions, assignNumbers, masterId, sheetRows, fmtDuration, applyScan,
            learn, toIndian, fromIndian, sessionDay, half, camsFor, jobFolderName,
            sessionFolderName, folderPlan, sessionFromRecord, check, parseCities, findCity, cityOf, geolocation,

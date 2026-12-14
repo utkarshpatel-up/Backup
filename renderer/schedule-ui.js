@@ -22,6 +22,8 @@ const SCHEDULE_PICTURES = ['png', 'jpg', 'jpeg'];
 const SCHEDULE_TABLES = ['docx', 'xlsx', 'xlsm', 'csv'];
 const SCHEDULE_DEFAULTS = { author: 'DD', format: 'HD', camsFormal: 3, camsInformal: 1 };
 // Fields that live only while the app runs, never written to disk.
+// Keep pixels out of the schedule store, account sync and exports.
+const schedulePreviews = new WeakMap();
 const SCHEDULE_RUNTIME = ['busy', 'error', 'showSource', 'memory', 'undo'];
 
 /** The city list: an imported one, or the one built into the app. */
@@ -199,7 +201,10 @@ async function scheduleFileRows(s, file, label) {
   const ext = scheduleExt(file);
   if (SCHEDULE_PICTURES.includes(ext)) {
     if (label) { s.busy = `Reading ${label}…`; render(); }
-    return (await window.api.ocrScheduleFile(file)).rows;
+    const result = await window.api.ocrScheduleFile(file);
+    if (result.preview) schedulePreviews.get(s).push({ label: label || 'Original', url: result.preview });
+    for (const warning of result.warnings || []) s.importChecks.push([label, warning].filter(Boolean).join(' · '));
+    return result.rows;
   }
   if (ext === 'pdf') {
     const rows = [];
@@ -219,13 +224,19 @@ async function readSchedule() {
   const s = state.schedule;
   const files = s.files && s.files.length ? s.files : [s.file];
   try {
-    let rows = [];
+    const parts = [];
+    const rows = [];
+    schedulePreviews.set(s, []);
+    s.importChecks = [];
     for (let i = 0; i < files.length; i++) {
       const label = files.length > 1 ? `file ${i + 1} of ${files.length}` : '';
-      rows.push(...await scheduleFileRows(s, files[i], label));
+      const part = await scheduleFileRows(s, files[i], label);
+      parts.push(part);
+      rows.push(...part);
     }
     s.rows = rows;
-    s.read = SCHEDULE.readRows(rows);
+    s.read = SCHEDULE.readImports(parts);
+    s.importChecks.push(...s.read.checks);
     s.sessions = SCHEDULE.draftSessions(s.read, s.memory, s.defaults);
     // A city the list knows: remember its record, so Geolocation fills in.
     for (const row of s.sessions) {
@@ -1510,12 +1521,21 @@ function renderSchedulePage(regions = scheduleRegions()) {
     return `<div class="card"><div class="empty"><div class="big">🔎</div><div>${esc(s.busy)}</div>
       <div class="hint">Pictures are read on this computer; the first one takes a few seconds longer.</div></div></div>`;
   }
+  const pictures = schedulePreviews.get(s) || [];
   return `<div data-region="card">${regions.card}</div>
     <div data-region="note">${regions.note}</div>
+    ${s.importChecks?.length ? `<details open class="note warn sch-checks">
+      <summary>Review ${s.importChecks.length} import warning(s) · Untick unwanted duplicates before saving</summary>
+      ${s.importChecks.map(item => `<div>${esc(item)}</div>`).join('')}</details>` : ''}
+    ${pictures.length ? `<label><input type="checkbox" id="schCompare" checked> Show original beside schedule</label>
+      <select id="schPoster" aria-label="Original schedule">${pictures.map((p, i) =>
+        `<option value="${i}">${esc(p.label)}</option>`).join('')}</select>` : ''}
+    <div class="sch-review">
+    ${pictures.length ? `<div class="sch-poster"><img id="schImage" alt="Original schedule" src="${pictures[0].url}"></div>` : ''}
     ${regions.rows.length ? `<div class="sch-scroll"><table class="sch-table">
       <thead data-region="thead">${regions.thead}</thead>
       <tbody data-region="rows">${regions.rows.join('')}</tbody></table></div>` : ''}
-    <div data-region="after">${regions.after}</div>`;
+    </div><div data-region="after">${regions.after}</div>`;
 }
 
 let scheduleListsTimer = null;
@@ -1929,6 +1949,14 @@ function wireSchedulePage() {
   const s = state.schedule;
   if (!s || s.busy) return;
   $('schClose')?.addEventListener('click', closeSchedule);
+  $('schCompare')?.addEventListener('change', e => {
+    $('schImage').parentElement.hidden = !e.target.checked;
+    $('schPoster').disabled = !e.target.checked;
+  });
+  $('schPoster')?.addEventListener('change', e => {
+    $('schImage').src = schedulePreviews.get(s)[Number(e.target.value)].url;
+  });
+  $('schImage')?.addEventListener('click', e => e.target.classList.toggle('zoom'));
   $('schAnother')?.addEventListener('click', () => openSchedule());
   $('schDrive')?.addEventListener('click', async () => {
     state.schFillPicking = !state.schFillPicking;

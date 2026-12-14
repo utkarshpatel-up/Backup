@@ -9,6 +9,7 @@
 // own. What comes back is rows of cell texts, in the order they appear, which the
 // schedule parser (renderer/schedule-logic.js) turns into sessions. A picture
 // with no ruled table falls back to a plain line-by-line read.
+const { findDates, findTime } = require('../renderer/schedule-logic');
 const fs = require('fs');
 const path = require('path');
 
@@ -56,7 +57,10 @@ function findCells(img) {
       }
     }
   }
-  const lineInk = (i) => line[i] === 1;
+  // A pale divider can still be darker than both neighbouring bands.
+  const ridge = (i, step) => lum[i] < 236
+    && lum[i] + 10 < Math.min(lum[i - step], lum[i + step]);
+  const lineInk = (i) => line[i] === 1 || ridge(i, 3 * W);
 
   // Ruled lines: rows of pixels holding an unbroken run of line ink at least
   // 12% of the width. A border that only crosses some columns (under a merged
@@ -113,7 +117,11 @@ function findCells(img) {
     for (let x = 0; x < W; x++) {
       let n = 0, f = 0;
       for (let y = top; y <= bot; y++) { n += ink[y * W + x]; f += fill[y * W + x]; }
-      solid[x] = n >= h * 0.9 ? 1 : 0;
+      let faint = 0;
+      if (x >= 3 && x < W - 3 && n < h * 0.9) {
+        for (let y = top; y <= bot; y++) if (ridge(y * W + x, 3)) faint++;
+      }
+      solid[x] = Math.max(n, faint) >= h * 0.9 ? 1 : 0;
       if (f < h * 0.6) continue;
       const d = fills[fills.length - 1];
       if (d && x - d[1] <= 6) d[1] = x; else fills.push([x, x]);
@@ -197,7 +205,7 @@ function darkBackground(lum, W, box) {
  * light lettering on navy reads as dark lettering on white. `box` is the cell
  * inside its padding: {left, top, width, height}.
  */
-function invertedCell(lum, W, box) {
+function cellBitmap(lum, W, box, invert = true, trimOrdinal = false) {
   const { left, top, width: w, height: h } = box;
   const stride = (w + 3) & ~3;
   const size = 54 + 1024 + stride * h;
@@ -213,9 +221,23 @@ function invertedCell(lum, W, box) {
   out.writeUInt32LE(stride * h, 34);
   out.writeUInt32LE(256, 46);
   for (let g = 0; g < 256; g++) out.writeUInt32LE(g * 0x010101, 54 + g * 4);
+  // Date retries suppress small raised ordinal suffixes above the text baseline.
+  let first = 0;
+  if (trimOrdinal) {
+    const counts = new Uint32Array(h);
+    let peak = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) if (lum[(top + y) * W + left + x] < 156) counts[y]++;
+      peak = Math.max(peak, counts[y]);
+    }
+    while (first < h && counts[first] < peak * 0.3) first++;
+  }
   for (let y = 0; y < h; y++) {
     const row = 54 + 1024 + (h - 1 - y) * stride;   // BMP rows run bottom-up
-    for (let x = 0; x < w; x++) out[row + x] = 255 - lum[(top + y) * W + left + x];
+    for (let x = 0; x < w; x++) {
+      const value = lum[(top + y) * W + left + x];
+      out[row + x] = invert ? 255 - value : y >= first && value < 156 ? 0 : 255;
+    }
   }
   return out;
 }
@@ -226,10 +248,20 @@ function clean(text) {
     .filter((l) => l.replace(/[^\p{L}\p{N}]/gu, '').length >= 2).join('\n');
 }
 
+function validDateCell(text, year) {
+  const date = findDates(text, year);
+  if (!date || !/^\d/.test(text)) return false;
+  const weekday = text.match(/Sun|Mon|Tue|Wed|Thu|Fri|Sat/i);
+  return !weekday || !year || new Date(date.days[0]).toUTCString().startsWith(weekday[0]);
+}
+
+const gujarati = /[અ-હ]/;
+const timeLike = /\d.*(?:PM|AM|[-–=:])/i;
+
 class ScheduleOcr {
   constructor(dataDir) {
     this.dir = path.join(dataDir, 'ocr');
-    this.worker = null;
+    this.workers = new Map();
     this.idleTimer = null;
   }
 
@@ -244,13 +276,18 @@ class ScheduleOcr {
     }
   }
 
-  async _worker() {
-    if (this.worker) return this.worker;
+  async _worker(language = 'eng+guj') {
+    if (this.workers.has(language)) return this.workers.get(language);
     this._langFiles();
     const { createWorker } = require('tesseract.js');
-    this.worker = createWorker(LANGS.join('+'), 1,
+    const pending = createWorker(language, 1,
       { langPath: this.dir, cachePath: this.dir, gzip: true, logger: () => {} });
-    try { return await this.worker; } catch (e) { this.worker = null; throw e; }
+    this.workers.set(language, pending);
+    try {
+      const worker = await pending;
+      await worker.setParameters({ tessedit_pageseg_mode: '6' });
+      return worker;
+    } catch (e) { this.workers.delete(language); throw e; }
   }
 
   /**
@@ -269,11 +306,15 @@ class ScheduleOcr {
         const { data } = await w.recognize(encoded);
         return { table: false, rows: clean(data.text).split('\n').filter(Boolean).map((l) => [l]) };
       }
-      // Each cell is one block of text.
       await w.setParameters({ tessedit_pageseg_mode: '6' });
+      const en = await this._worker('eng');
+      const warnings = [];
+      let year = null;
+      let poster = false;
+      let titleWorker = w;
       const texts = new Map();
       const rows = [];
-      let lum = null;
+      const lum = luminance(bitmap);
       for (const row of grid) {
         const out = [];
         for (const c of row) {
@@ -281,20 +322,55 @@ class ScheduleOcr {
             const pad = 4;
             const rectangle = { left: c.x0 + pad, top: c.y0 + pad,
               width: Math.max(1, c.x1 - c.x0 - 2 * pad), height: Math.max(1, c.y1 - c.y0 - 2 * pad) };
-            let data;
-            lum = lum || (c.dark ? luminance(bitmap) : null);
+            const read = async (worker, image = null) => {
+              const { data } = image ? await worker.recognize(image)
+                : await worker.recognize(encoded, { rectangle });
+              return clean(data.text);
+            };
+            const first = row.length > 1 && c === row[0];
+            const last = row.length === 3 && c === row[2];
+            const retry = () => cellBitmap(lum, bitmap.width, rectangle, false, first);
+            let text;
             if (c.dark && darkBackground(lum, bitmap.width, rectangle)) {
-              ({ data } = await w.recognize(invertedCell(lum, bitmap.width, rectangle)));
+              text = await read(w, cellBitmap(lum, bitmap.width, rectangle));
+            } else if (poster && first) {
+              text = await read(en);
+              if (!validDateCell(text, year)) {
+                const alternate = await read(en, retry());
+                const candidates = [alternate, text.replace(/^(\d{2})\d/, '$1')];
+                text = candidates.find(t => validDateCell(t, year)) || text;
+                warnings.push('Check date on row ' + (rows.length + 1) + ' · ' + text);
+              }
+            } else if (poster && last) {
+              text = await read(en);
+              if (!findTime(text)) {
+                const alternate = await read(en, retry());
+                text = findTime(alternate) ? alternate : await read(w);
+                if (!findTime(text) && timeLike.test(text)) warnings.push('Check time on row ' + (rows.length + 1));
+              }
             } else {
-              ({ data } = await w.recognize(encoded, { rectangle }));
+              text = await read(titleWorker);
+              if (poster && titleWorker !== en && row.length > 1) {
+                if (!gujarati.test(text) && text.length > 6) {
+                  const alt = await read(await this._worker('guj'), retry());
+                  if (gujarati.test(alt)) text = alt;
+                }
+                if (/^બ્ર.{0,3}$/u.test(text) && row.length === 2) text = 'બ્રેક';
+              }
             }
-            texts.set(c, clean(data.text));
+            if (!rows.length && row.length === 1 && /20\d{2}/.test(text)) {
+              year = Number(text.match(/20\d{2}/)[0]);
+              const isGujarati = !/satsang schedule/i.test(text) && /[અ-હ][\u0a80-\u0aff]{4,}/.test(text);
+              poster = isGujarati || /satsang schedule/i.test(text);
+              if (poster) titleWorker = isGujarati ? await this._worker('guj+eng') : en;
+            }
+            texts.set(c, text);
           }
           out.push(texts.get(c));
         }
         if (out.some(Boolean)) rows.push(out);
       }
-      return { table: true, rows };
+      return { table: true, rows, warnings };
     } finally {
       // Free the memory (about 100 MB) when no pictures have come for a while.
       this.idleTimer = setTimeout(() => this.close(), 5 * 60000);
@@ -303,9 +379,9 @@ class ScheduleOcr {
 
   async close() {
     clearTimeout(this.idleTimer);
-    const w = this.worker;
-    this.worker = null;
-    if (w) await (await w).terminate().catch(() => {});
+    const pending = [...this.workers.values()];
+    this.workers.clear();
+    await Promise.allSettled(pending.map(async worker => (await worker).terminate()));
   }
 }
 

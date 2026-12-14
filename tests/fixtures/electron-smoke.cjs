@@ -133,6 +133,37 @@ async function run() {
   assert.ok(recognized > 0);
   console.log('PASS sandbox compatibility: real PDF rendering and local OCR through preload/main');
 
+  // Exercise the image review pane using a generated schedule with no private data.
+  const poster = await w.webContents.executeJavaScript(`(() => {
+    const c = document.createElement('canvas');
+    c.width = 1050; c.height = 310;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = 'black'; ctx.font = 'bold 32px sans-serif';
+    ctx.fillText('Satsang Schedule 2026, Adalaj', 38, 65);
+    ctx.fillText('13 Dec, Sun', 30, 158);
+    ctx.fillText('Gnan Vidhi', 320, 158);
+    ctx.fillText('4:30 - 8 PM', 790, 158);
+    ctx.fillText('14 Dec, Mon', 30, 255);
+    ctx.fillText('Break', 320, 255);
+    for (const y of [5, 100, 200, 305]) ctx.fillRect(0, y, 1050, 2);
+    for (const x of [275, 765]) ctx.fillRect(x, 100, 2, 205);
+    return c.toDataURL();
+  })()`);
+  const imagePath = path.join(dir, 'schedule.png');
+  fs.writeFileSync(imagePath, Buffer.from(poster.split(',')[1], 'base64'));
+  const review = await w.webContents.executeJavaScript(`(async () => {
+    await openScheduleInner([${JSON.stringify(imagePath)}]);
+    const image = document.getElementById('schImage');
+    await image.decode();
+    image.click();
+    document.getElementById('schCompare').click();
+    return [state.schedule.read.entries.length, image.classList.contains('zoom'),
+      image.parentElement.hidden, JSON.stringify(state.schedule).includes('data:image')];
+  })()`);
+  assert.deepEqual(review, [1, true, true, false]);
+  console.log('PASS local image OCR, preview, zoom and schedule serialization');
+
   const outside = new HiddenWindow({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
     preload: path.resolve(__dirname, '../../electron/preload.js') } });
   const outsideFile = path.join(dir, 'outside.html');

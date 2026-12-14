@@ -455,7 +455,12 @@ async function readSchedulePicture(image) {
   return scheduleOcr.read(image.toPNG(), { width, height, data: image.toBitmap(), order: 'bgra' });
 }
 
-handle('schedule:ocrFile', (_e, file) => readSchedulePicture(nativeImage.createFromPath(file)));
+handle('schedule:ocrFile', async (_e, file) => {
+  const image = nativeImage.createFromPath(file);
+  const result = await readSchedulePicture(image);
+  const preview = image.getSize().width > 1800 ? image.resize({ width: 1800 }) : image;
+  return { ...result, preview: preview.toDataURL() };
+});
 handle('schedule:ocrImage', (_e, dataUrl) => readSchedulePicture(nativeImage.createFromDataURL(dataUrl)));
 // The PDF's bytes for pdf.js in the renderer, which has no file access of its own.
 handle('schedule:readPdf', (_e, file) => {

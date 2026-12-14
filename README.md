@@ -213,8 +213,17 @@ itself is never opened or changed — it was only the reference for the format.
 - **Any format, fully offline.** Pictures (JPG/PNG) and PDFs are read with
   Tesseract on this computer, English + Gujarati; no internet and no AI. The
   poster's ruled table is found in the pixels and each cell is read on its own,
-  so shaded rows are not lost and each date stays with its title and time.
+  including faint borders. On supported bilingual posters the reader checks
+  English dates and times separately from Gujarati titles and retries uncertain cells.
   Word, Excel and CSV schedules are read directly.
+- **Review imported pictures.** Use the file selector beside **Show original**
+  to compare each JPG or PNG with the editable schedule. Click the image to zoom.
+  Previews stay in memory on this device. After restarting, use **What was read**
+  for the extracted text. Check flagged dates, Gujarati spellings and venues.
+- **Multiple posters.** Import different versions together to check for possible
+  duplicate events or conflicting times. Warnings describe the original import.
+  Both versions remain in the grid until you untick or edit the unwanted rows.
+  Photos without their own schedule heading continue the previous poster.
 - **House rules.** Each day takes the next folder number in its series (Formal
   and Informal are separate); Formal sessions are M/E (M1, M2 … when a half has
   several), Informal 1, 2, 3 by time; breaks are left out; a multi-day shibir

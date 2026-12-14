@@ -671,3 +671,37 @@ test('the schedule sheet writes a row\'s backup drives at the end of its first l
   assert.deepEqual(rows[0].slice(-4), ['DD MASTER SSD - 123', '', 'DD MASTER HDD - 057', '']);
   assert.ok(rows[1].slice(-4).every((v) => v === ''), 'a continuation line carries only its event/language');
 });
+
+test('two poster languages preserve both conflicting times and isolate city headings', () => {
+  const a = [['Satsang Schedule 2026, Adalaj'], ['Dwarka Satsang Details'],
+    ['13 Dec, Sun', 'Gnan Vidhi', '3:30-7 PM']];
+  const b = [['સત્સંગ કાર્યક્રમ 2026, Adalaj'], ['દ્વારકા સત્સંગ કાર્યક્રમ'],
+    ['13 Dec, Sun', 'જ્ઞાનવિધિ', '4:30-8 PM']];
+  const read = S.readImports([a, b]);
+  assert.deepEqual(read.entries.map(e => [e.city, e.start]), [['Dwarka', '15:30'], ['Dwarka', '16:30']]);
+  assert.match(read.checks[0], /conflicting.*15:30.*16:30/);
+  assert.match(S.readImports([a, a]).checks[0], /duplicate/);
+});
+
+test('split poster retains venue, new zonal camp changes it, same-day sessions survive', () => {
+  const result = S.readImports([[['Schedule 2026, Adalaj'], ['Rajkot Satsang Details']],
+    [['9 Dec', 'Gnan Vidhi', '5:30-9 PM'], ['11 to 13 Dec', 'Dwarka Zonal Shibir'],
+      ['Dwarka Satsang Details'], ['13 Dec', 'Gnan Vidhi', '4:30-8 PM']]]);
+  assert.deepEqual(result.entries.map(e => e.place), ['Rajkot', 'Dwarka', 'Dwarka']);
+  assert.equal(result.entries[1].days.length, 3);
+  assert.deepEqual(result.checks, []);
+});
+
+test('low contrast dividers keep independent date, event and time cells', () => {
+  const width = 480, height = 160;
+  const data = Buffer.alloc(width * height * 4, 255);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if ([4, 80, 155].includes(y) || [120, 350].includes(x)) {
+      const i = (y * width + x) * 4;
+      data.fill(218, i, i + 3);
+    }
+  }
+  const grid = findCells({ width, height, data });
+  assert.deepEqual(grid.map(row => row.length), [3, 3]);
+  assert.notEqual(grid[0][1], grid[1][1]);
+});

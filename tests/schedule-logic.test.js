@@ -705,3 +705,55 @@ test('low contrast dividers keep independent date, event and time cells', () => 
   assert.deepEqual(grid.map(row => row.length), [3, 3]);
   assert.notEqual(grid[0][1], grid[1][1]);
 });
+
+test('report pairs count complete event sets, preserve spelling and keep book numbers separate', () => {
+  const records = [
+    { events: ['Shibir', 'Parayan'], topic: 'Aptavani-2 Parayan' },
+    { events: ['Parayan', 'Shibir'], topic: 'Aptavani-2 Parayan' },
+    { events: ['Parayan'], topic: 'Aptavani-2 Parayan' },
+    { events: ['Parayan'], topic: 'Aptavani-12 Parayan' },
+    { events: ['Parayan'], topic: '' },
+  ];
+  const lookup = S.reportPairs(records);
+  assert.equal(lookup(records[0]).count, 2);
+  assert.equal(lookup(records[2]).count, 1);
+  const review = lookup({ events: ['Parayan'], topic: 'aptavani 2 parayan' });
+  assert.equal(review.count, 0);
+  assert.deepEqual(review.options.map(p => [p.events, p.topic, p.count]), [
+    [['Parayan'], 'Aptavani-2 Parayan', 1],
+    [['Shibir', 'Parayan'], 'Aptavani-2 Parayan', 2],
+  ]);
+  assert.deepEqual(S.reportPairs([])(records[0]), { count: 0, options: [] });
+});
+
+test('learned report wording stays with its subtitle and book number', () => {
+  const draftOne = (title, subtitle, memory) => S.draftSessions({
+    entries: [{ title, subtitle, days: ['2026-01-02'], start: '18:00' }],
+  }, memory)[0];
+  const title = 'Soneri Satsang';
+  const row = draftOne(title, 'Questions: Aptavani 2');
+  row.topic = 'Aptavani-2 Parayan';
+  row.events = ['Soneri Satsang', 'Parayan'];
+  const memory = S.learn({}, [row]);
+  const same = draftOne(title, row.subtitle, memory);
+  assert.equal(same.topic, row.topic);
+  assert.deepEqual(same.events, row.events);
+  for (const other of ['Questions: Aptavani 12', 'Questions: General', '']) {
+    assert.deepEqual(draftOne(title, other, memory).events, ['Soneri Satsang']);
+  }
+  const book = draftOne('Parayan Aptavani-2', '');
+  book.topic = 'My custom topic';
+  assert.equal(draftOne('Parayan Aptavani-12', '', S.learn({}, [book])).topic, 'Aptavani-12 Parayan');
+  const mixed = S.learn(memory, [row, { ...row, topic: 'Different session' }]);
+  assert.equal(draftOne(title, row.subtitle, mixed).topic, 'General Satsang');
+});
+
+test('Soneri subtitle can suggest the matching joint event without changing the draft', () => {
+  const row = { title: 'Soneri Satsang', subtitle: 'પ્રશ્ન - આપ્તવાણી 2', events: ['Soneri Satsang'], topic: 'General Satsang' };
+  const match = S.reportPairs([
+    { events: ['Soneri Satsang', 'Parayan'], topic: 'Aptavani-2 Parayan' },
+    { events: ['Soneri Satsang'], topic: 'Aptavani-12 Parayan' },
+  ])(row);
+  assert.deepEqual(match.options.map(p => p.topic), ['Aptavani-2 Parayan']);
+  assert.equal(row.topic, 'General Satsang');
+});

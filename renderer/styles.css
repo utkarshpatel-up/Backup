@@ -789,3 +789,13 @@ button[aria-busy="true"]::after {
 .sch-checks { max-height: 120px; overflow: auto; }
 .sch-checks summary { cursor: pointer; font-weight: bold; }
 #schPoster { width: auto; margin-left: 12px; }
+
+.sch-table .sch-pair {
+  display: block;
+  width: 100%;
+  max-width: 220px;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 2px 0;
+}
+.sch-table select.sch-pair { cursor: pointer; color: var(--accent); }

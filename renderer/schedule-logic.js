@@ -558,6 +558,71 @@
     return best;
   }
 
+  // Keep digits and combining marks. The OCR similarity score intentionally
+  // ignores both, which could confuse Aptavani-2 with Aptavani-12 here.
+  const wording = (s) => String(s || '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
+  function correctionKey(entry) {
+    // The saved session lacks the LIVE marker that distinguishes Garba topics.
+    if (/ગરબા|garba|गरबा/i.test(entry.title)) return '';
+    const key = [entry.title, entry.subtitle].map(wording).filter(Boolean).join(' | ');
+    return key.length <= 300 ? key : '';
+  }
+
+  // Index the loaded master only. Drafts must never count as evidence for themselves.
+  const eventSet = (events) => JSON.stringify([...new Set(events)].sort());
+  const loose = (s) => wording(s).replace(/[^\p{L}\p{N}\p{M}]+/gu, '');
+  function reportPairs(records) {
+    const byEvent = new Map(), byTopic = new Map(), pairs = new Map();
+    function add(index, key, pair) {
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(pair);
+    }
+    for (const r of records) {
+      const topic = (r.topic || '').trim();
+      const events = [...new Set((r.events || []).map(e => e.trim()).filter(Boolean))];
+      if (!topic || !events.length) continue;
+      const id = JSON.stringify([eventSet(events), topic]);
+      if (!pairs.has(id)) {
+        const pair = { events, topic, count: 0, types: new Set(), activities: new Set() };
+        pairs.set(id, pair);
+        add(byEvent, eventSet(events.map(loose)), pair);
+        add(byTopic, loose(topic), pair);
+      }
+      const pair = pairs.get(id);
+      pair.count++;
+      pair.types.add(r.type);
+      pair.activities.add(r.activity);
+    }
+    return (row) => {
+      const events = row.events || [];
+      const key = eventSet(events);
+      const exact = pairs.get(JSON.stringify([key, row.topic]));
+      const topic = loose(row.topic);
+      // Soneri Q&A can name a volume only in the subtitle. Also offer the
+      // report's joint Soneri + Parayan pair for that volume.
+      const book = loose(parayanTopic(row));
+      const related = book !== 'parayan' && events.includes('Soneri Satsang')
+        ? (byTopic.get(book) || []).filter(p => p.events.includes('Soneri Satsang')) : [];
+      const candidates = new Set([...related, ...(byEvent.get(eventSet(events.map(loose))) || []),
+        ...(byTopic.get(topic) || [])]);
+      candidates.delete(exact);
+      const numbers = (s) => (s.match(/\d+/g) || []).join(',');
+      const digits = numbers(row.topic || '');
+      const options = [];
+      for (const p of candidates) {
+        const other = loose(p.topic);
+        if (digits && numbers(p.topic) !== digits) continue;
+        if (!digits && book !== 'parayan' && /aptavani/.test(other) && numbers(other) !== numbers(book)) continue;
+        const score = (other === topic || related.includes(p) ? 8 : 0) + (eventSet(p.events) === key ? 4 : 0)
+          + (row.type && p.types.has(row.type) ? 2 : 0)
+          + (row.activity && p.activities.has(row.activity) ? 1 : 0);
+        options.push({ pair: p, score });
+      }
+      options.sort((a, b) => b.score - a.score || b.pair.count - a.pair.count);
+      return { count: exact?.count || 0, options: options.slice(0, 8).map(o => o.pair) };
+    };
+  }
+
   /**
    * The master fields for one entry: {topic, events, type, activity, place,
    * languages, flags}. `flags` names each field the operator should check and why.
@@ -584,7 +649,8 @@
       flags.events = 'Pick the event type.';
     }
 
-    const remembered = recall(memory.titles, entry.title);
+    const key = correctionKey(entry);
+    const remembered = key && !out.parts && (memory.titles || []).find(t => wording(t.key) === key);
     if (remembered) {
       for (const f of ['topic', 'events', 'type', 'activity', 'languages']) {
         if (remembered[f] == null) continue;
@@ -1127,8 +1193,16 @@
    */
   function learn(memory, sessions) {
     const mem = { titles: [...((memory && memory.titles) || [])], places: [...((memory && memory.places) || [])] };
+    const pairs = new Map();
     for (const s of sessions) {
       if (!s.include || !s.title) continue;
+      const key = correctionKey(s);
+      if (!pairs.has(key)) pairs.set(key, new Set());
+      pairs.get(key).add(JSON.stringify([s.topic, eventSet(s.events || [])]));
+    }
+    for (const s of sessions) {
+      if (!s.include || !s.title) continue;
+      const key = correctionKey(s);
       const auto = classify({ title: s.title, subtitle: s.subtitle || '', place: s.placeText || '',
         days: [s.date], live: false }, {});
       const changed = {};
@@ -1136,11 +1210,14 @@
       for (const f of ['events', 'languages']) {
         if ((s[f] || []).join('|') !== (auto[f] || []).join('|')) changed[f] = (s[f] || []).slice();
       }
-      if (Object.keys(changed).length) {
-        const i = mem.titles.findIndex((t) => similarity(t.key, s.title) >= 0.92);
-        const item = { ...(i >= 0 ? mem.titles[i] : {}), key: s.title, ...changed };
-        if (i >= 0) mem.titles.splice(i, 1);
-        mem.titles.unshift(item);
+      if (key && !auto.parts) {
+        // Multiple sessions with different topics cannot teach one shared pair.
+        if (pairs.get(key).size > 1 || !s.topic || !s.events?.length) {
+          delete changed.topic;
+          delete changed.events;
+        }
+        mem.titles = mem.titles.filter(t => wording(t.key) !== key);
+        if (Object.keys(changed).length) mem.titles.unshift({ key, ...changed });
       }
       if (s.placeText && s.place && (s.place !== auto.place || (s.city && s.city !== auto.city))) {
         const i = mem.places.findIndex((p) => similarity(p.key, s.placeText) >= 0.92);
@@ -1621,7 +1698,7 @@
     return issues;
   }
 
-  return { readImports, compareImports, sortByRaw, COLUMNS, BACKUP_COLUMNS, findDates, findTime, cleanTitle, similarity, readRows, classify,
+  return { reportPairs, readImports, compareImports, sortByRaw, COLUMNS, BACKUP_COLUMNS, findDates, findTime, cleanTitle, similarity, readRows, classify,
            draftSessions, assignNumbers, masterId, sheetRows, fmtDuration, applyScan,
            learn, toIndian, fromIndian, sessionDay, half, camsFor, jobFolderName,
            sessionFolderName, folderPlan, sessionFromRecord, check, parseCities, findCity, cityOf, geolocation,

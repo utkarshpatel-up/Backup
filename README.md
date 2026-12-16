@@ -231,6 +231,11 @@ itself is never opened or changed — it was only the reference for the format.
   values (સોનેરી સત્સંગ → Soneri Satsang, "પ્રશ્ન - PMHT" → "with PMHT MHTs",
   ભાદરણ → Trimandir, Bhadran …). A second event type or language goes on its
   own row underneath, as in the master.
+- **Compare pairs.** Load existing data in Report. Under Topic, the count shows how
+  often the exact topic and complete event set occur together in that file.
+  “New to report” means the combination is unseen. Choose a related pair to copy
+  both fields into this session. Suggestions do not edit historical records.
+  Corrections follow the same title and subtitle, including book numbers.
 - **Nothing silent.** Every row is editable before saving; cells the rules could
   not be sure of are highlighted with the reason. Corrections are remembered and
   offered next time.

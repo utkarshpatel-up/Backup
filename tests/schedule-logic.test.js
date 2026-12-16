@@ -705,3 +705,92 @@ test('low contrast dividers keep independent date, event and time cells', () => 
   assert.deepEqual(grid.map(row => row.length), [3, 3]);
   assert.notEqual(grid[0][1], grid[1][1]);
 });
+
+test('report pairs count complete event sets, preserve spelling and keep book numbers separate', () => {
+  const records = [
+    { events: ['Shibir', 'Parayan'], topic: 'Aptavani-2 Parayan' },
+    { events: ['Parayan', 'Shibir'], topic: 'Aptavani-2 Parayan' },
+    { events: ['Parayan'], topic: 'Aptavani-2 Parayan' },
+    { events: ['Parayan'], topic: 'Aptavani-12 Parayan' },
+    { events: ['Parayan'], topic: '' },
+  ];
+  const lookup = S.reportPairs(records.map(r => ({ ...r, date: '2026-02-01', format: 'HD' })));
+  assert.equal(lookup(records[0]).count, 2);
+  assert.equal(lookup(records[2]).count, 1);
+  const review = lookup({ events: ['Parayan'], topic: 'aptavani 2 parayan' });
+  assert.equal(review.count, 0);
+  assert.deepEqual(review.options.map(p => [p.events, p.topic, p.count]), [
+    [['Parayan'], 'Aptavani-2 Parayan', 1],
+    [['Shibir', 'Parayan'], 'Aptavani-2 Parayan', 2],
+  ]);
+  assert.deepEqual(S.reportPairs([])(records[0]), { count: 0, latest: '', options: [] });
+});
+
+test('learned report wording stays with its subtitle and book number', () => {
+  const draftOne = (title, subtitle, memory) => S.draftSessions({
+    entries: [{ title, subtitle, days: ['2026-01-02'], start: '18:00' }],
+  }, memory)[0];
+  const title = 'Soneri Satsang';
+  const row = draftOne(title, 'Questions: Aptavani 2');
+  row.topic = 'Aptavani-2 Parayan';
+  row.events = ['Soneri Satsang', 'Parayan'];
+  const memory = S.learn({}, [row]);
+  const same = draftOne(title, row.subtitle, memory);
+  assert.equal(same.topic, row.topic);
+  assert.deepEqual(same.events, row.events);
+  for (const other of ['Questions: Aptavani 12', 'Questions: General', '']) {
+    assert.deepEqual(draftOne(title, other, memory).events, ['Soneri Satsang']);
+  }
+  const book = draftOne('Parayan Aptavani-2', '');
+  book.topic = 'My custom topic';
+  assert.equal(draftOne('Parayan Aptavani-12', '', S.learn({}, [book])).topic, 'Aptavani-12 Parayan');
+  const mixed = S.learn(memory, [row, { ...row, topic: 'Different session' }]);
+  assert.equal(draftOne(title, row.subtitle, mixed).topic, 'General Satsang');
+});
+
+test('Soneri subtitle can suggest the matching joint event without changing the draft', () => {
+  const row = { title: 'Soneri Satsang', subtitle: 'પ્રશ્ન - આપ્તવાણી 2', events: ['Soneri Satsang'], topic: 'General Satsang' };
+  const match = S.reportPairs([
+    { events: ['Soneri Satsang', 'Parayan'], topic: 'Aptavani-2 Parayan' },
+    { events: ['Soneri Satsang'], topic: 'Aptavani-12 Parayan' },
+  ].map(r => ({ ...r, date: '2026-02-01', format: '4K' })))(row);
+  assert.deepEqual(match.options.map(p => p.topic), ['Aptavani-2 Parayan']);
+  assert.equal(row.topic, 'General Satsang');
+});
+
+test('schedule history respects recording dates and formats regardless of export order', () => {
+  const record = (date, format, topic) => ({ events: ['Shibir'], date, format, topic });
+  const old = record('2013-03-01', 'HD', 'Old');
+  const latest = record('2026-01-01', '4K', 'Current');
+  const history = [latest, ...Array(20).fill(old), record('2017-01-01', 'hd', 'Earlier'),
+    record('2013-02-28', 'HD', 'Excluded'), record('2025-02-29', 'HD', 'Invalid'),
+    record('2026-12-01', 'DV', 'Tape'), record('', 'HD', 'No date')];
+  for (const list of [history, [...history].reverse()]) {
+    const lookup = S.reportPairs(list);
+    assert.equal(lookup(old).count, 20);
+    assert.equal(lookup(latest).latest, latest.date);
+    assert.deepEqual(lookup(record('', '', 'Draft')).options.map(p => p.topic), ['Current', 'Earlier', 'Old']);
+  }
+});
+
+test('Soneri questions prefer the Q&A topic and general wording does not suggest unrelated events', () => {
+  const record = (events, topic) => ({ date: '2025-05-01', format: 'HD', events, topic });
+  const events = ['Soneri Satsang', 'Parayan'];
+  const lookup = S.reportPairs([record(events, 'Aptavani-2 Parayan'), record(events, 'Aptavani-2 Q&A'),
+    record(['General'], 'General Satsang')]);
+  const row = { events: ['Soneri Satsang'], topic: 'General Satsang', title: 'Soneri Satsang' };
+  assert.equal(lookup(row).options.length, 0);
+  assert.equal(lookup({ ...row, subtitle: 'Questions: Aptavani 2' }).options[0].topic, 'Aptavani-2 Q&A');
+  assert.equal(S.classify({ ...row, subtitle: 'BMHT & LMHT' }).topic, 'with BMHT, LMHT MHTs');
+});
+
+test('English book numbers survive title cleanup next to LIVE badges', () => {
+  const title = S.cleanTitle('Parayan (Aptavani - 2) [LIVE](n)');
+  assert.equal(title, 'Parayan (Aptavani - 2)');
+  assert.equal(S.classify({ title }).topic, 'Aptavani-2 Parayan');
+});
+
+test('a damaged Soneri question line asks for review even when the topic already exists', () => {
+  const row = S.classify({ title: 'સોનેરી સત્સંગ', subtitle: 'અ/બ/1/3/4' });
+  assert.match(row.flags.topic, /original image/);
+});

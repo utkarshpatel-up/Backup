@@ -163,6 +163,18 @@ async function run() {
   })()`);
   assert.deepEqual(review, [1, true, true, false]);
   console.log('PASS local image OCR, preview, zoom and schedule serialization');
+  const chosen = await w.webContents.executeJavaScript(`(() => {
+    const row = state.schedule.sessions[0];
+    const original = row.topic;
+    reportState().existing = [{ id: 'old', format: 'HD', date: '2025-03-01', topic: original, events: ['General', 'Darshan'] }];
+    render();
+    const picker = document.querySelector('select[data-pair]');
+    picker.selectedIndex = 1;
+    picker.dispatchEvent(new Event('change'));
+    return [row.topic === original, row.events, reportState().existing[0].id];
+  })()`);
+  assert.deepEqual(chosen, [true, ['General', 'Darshan'], 'old']);
+  console.log('PASS report pair selection in the schedule grid');
 
   const outside = new HiddenWindow({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
     preload: path.resolve(__dirname, '../../electron/preload.js') } });

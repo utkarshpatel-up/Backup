@@ -331,7 +331,12 @@ function scheduleSet(key, field, value) {
   const row = scheduleFind(key);
   if (!row) return;
   scheduleForced.add(row.key);
-  if (field === 'include') row.include = !!value;
+  if (field === 'reportPair') {
+    [row.events, row.topic] = JSON.parse(value);
+    delete row.flags.events;
+    delete row.flags.topic;
+  }
+  else if (field === 'include') row.include = !!value;
   else if (field === 'events' || field === 'languages') row[field] = listOf(value);
   else if (field === 'folder' || field === 'session') {
     row[field] = String(value).trim().toUpperCase() || null;
@@ -381,6 +386,24 @@ function scheduleChipRemove(key, field, index, stay) {
   scheduleSet(key, field, (row[field] || []).filter((_, i) => i !== Number(index)).join(','));
 }
 
+/** A report suggestion replaces both fields in one edit, only on selection. */
+function schedulePairPicker(row) {
+  const records = reportState().existing;
+  if (!records?.length) return '<small class="sch-pair">No report loaded</small>';
+  if (schedulePairPicker.records !== records) {
+    schedulePairPicker.records = records;
+    schedulePairPicker.lookup = SCHEDULE.reportPairs(records);
+  }
+  const { count, latest, options } = schedulePairPicker.lookup(row);
+  const label = count ? 'Seen × ' + count + ' · ' + latest.slice(0, 4) : 'New to HD history';
+  const title = 'HD and 4K from March 2013. Matches from 2017 onward come first. Year shows last use. Choosing one replaces both fields.';
+  if (!options.length) return `<small class="sch-pair" title="${title}">${label}</small>`;
+  return `<select class="sch-pair" data-pair="${row.key}" title="${title}" aria-label="Use report event and topic">
+    <option value="">${label} · Compare pairs</option>
+    ${options.map(p => `<option value="${esc(JSON.stringify([p.events, p.topic]))}">${esc(p.events.join(' + '))} — ${esc(p.topic)} (×${p.count} · ${p.latest.slice(0, 4)})</option>`).join('')}
+  </select>`;
+}
+
 /** The event list for one row: what's usually held with its events first, the ones it has left out. */
 function scheduleEventPick(key) {
   const row = scheduleFind(key);
@@ -388,7 +411,7 @@ function scheduleEventPick(key) {
   const existing = reportState().existing;
   if (scheduleEventPick.from !== existing) {
     scheduleEventPick.from = existing;
-    scheduleEventPick.partners = SCHEDULE.eventPartners(existing || []);
+    scheduleEventPick.partners = SCHEDULE.eventPartners((existing || []).filter(SCHEDULE.isRecordingHistory));
   }
   const have = (row.events || []).map((v) => String(v).toLowerCase());
   const often = new Map();
@@ -1023,7 +1046,10 @@ function knownValues(field) {
   for (const item of ((state.schedules && state.schedules.items) || [])) {
     for (const row of item.sessions || []) out.push(row[field]);
   }
-  for (const rec of ((state.report && state.report.existing) || [])) out.push(rec[field]);
+  for (const rec of ((state.report && state.report.existing) || [])) {
+    if ((field === 'events' || field === 'topic') && !SCHEDULE.isRecordingHistory(rec)) continue;
+    out.push(rec[field]);
+  }
   return out;
 }
 
@@ -1264,7 +1290,7 @@ function scheduleTableParts(problems) {
     return `<td class="c-${field} ${opts.td || ''}"><input class="sch-in ${opts.cls || WIDTH[field] || ''} ${p ? `flag${p.hard ? ' err' : ''}` : ''}" data-k="${row.key}"
       data-f="${field}" value="${esc(text)}" ${opts.list ? `data-suggest="${opts.list}" autocomplete="off"` : ''}
       ${opts.placeholder ? `placeholder="${esc(opts.placeholder)}"` : ''}
-      title="${esc(hint)}"></td>`;
+      title="${esc(hint)}">${field === 'topic' ? schedulePairPicker(row) : ''}</td>`;
   };
   // Several values on one row: a chip each with its ✕, and a box to add another.
   const chips = (row, field, list, title) => {
@@ -1603,6 +1629,9 @@ function wireScheduleFilters(host) {
 
 /** The listeners on the grid's rows, for a whole table or one redrawn row. */
 function wireScheduleRows(root) {
+  root.querySelectorAll('[data-pair]').forEach(el => el.addEventListener('change', () => {
+    if (el.value) scheduleSet(el.dataset.pair, 'reportPair', el.value);
+  }));
   root.querySelectorAll('[data-k][data-f]').forEach((el) => {
     el.addEventListener('change', () => scheduleSet(el.dataset.k, el.dataset.f, el.type === 'checkbox' ? el.checked : el.value));
     el.addEventListener('keydown', (e) => { if (isFillDown(e)) { e.preventDefault(); scheduleFillDown(el.dataset.k, el.dataset.f); } });

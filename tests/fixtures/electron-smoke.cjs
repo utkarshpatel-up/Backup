@@ -166,7 +166,7 @@ async function run() {
   const chosen = await w.webContents.executeJavaScript(`(() => {
     const row = state.schedule.sessions[0];
     const original = row.topic;
-    reportState().existing = [{ id: 'old', topic: original, events: ['General', 'Darshan'] }];
+    reportState().existing = [{ id: 'old', format: 'HD', date: '2025-03-01', topic: original, events: ['General', 'Darshan'] }];
     render();
     const picker = document.querySelector('select[data-pair]');
     picker.selectedIndex = 1;

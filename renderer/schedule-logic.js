@@ -192,7 +192,7 @@
   function cleanTitle(line) {
     let s = String(line || '')
       .replace(/\[[^\]]*\]?/g, ' ')                       // [LIVE] and friends
-      .replace(/\(([^)]*)\)?/g, (all, inner) => (nativeLetters(inner) >= 2 ? all : ' '))
+      .replace(/\(([^)]*)\)?/g, (all, inner) => (nativeLetters(inner) >= 2 || /\baptavani\b/i.test(inner) ? all : ' '))
       .replace(/\b[A-Za-z]*IVE\b\)?/gi, ' ');               // LIVE, IVE, CVE)
     // A Gujarati or Hindi title; on a mostly English one the few other letters are the noise.
     if (nativeLetters(s) && nativeLetters(s) >= latinLetters(s)) {
@@ -468,8 +468,8 @@
       events: ['Parayan'], type: 'Formal' },
     { t: /સ[ાો]?નેરી|પ્રશ્ન|soneri|q\s*&\s*a/i,
       topic: (e) => {
-        const mht = /\b([A-Z])MHT\b/.exec(e.subtitle || '');
-        if (mht) return `with ${mht[1]}MHT MHTs`;
+        const groups = [...new Set((e.subtitle || '').toUpperCase().match(/\b[A-Z]MHT\b/g))];
+        if (groups.length) return `with ${groups.join(', ')} MHTs`;
         if (/અનુભવ|ટ્રીપ|ટ્રિપ|trip|experience/i.test(e.subtitle || '')) {
           return 'Experience session of Satsang Trip, General Satsang';
         }
@@ -571,6 +571,13 @@
   // Index the loaded master only. Drafts must never count as evidence for themselves.
   const eventSet = (events) => JSON.stringify([...new Set(events)].sort());
   const loose = (s) => wording(s).replace(/[^\p{L}\p{N}\p{M}]+/gu, '');
+  // Recording date, never the export date, import order or last edit.
+  function isRecordingHistory(r) {
+    const d = RE_ISO.exec(r.date || '');
+    return !!d && r.date >= '2013-03-01' && validDay(+d[1], +d[2], +d[3])
+      && /^(HD|4K)$/i.test(String(r.format || '').trim());
+  }
+
   function reportPairs(records) {
     const byEvent = new Map(), byTopic = new Map(), pairs = new Map();
     function add(index, key, pair) {
@@ -578,18 +585,26 @@
       index.get(key).push(pair);
     }
     for (const r of records) {
+      if (!isRecordingHistory(r)) continue;
       const topic = (r.topic || '').trim();
       const events = [...new Set((r.events || []).map(e => e.trim()).filter(Boolean))];
       if (!topic || !events.length) continue;
-      const id = JSON.stringify([eventSet(events), topic]);
+      const key = eventSet(events);
+      const id = JSON.stringify([key, topic]);
       if (!pairs.has(id)) {
-        const pair = { events, topic, count: 0, types: new Set(), activities: new Set() };
+        const pair = { events, topic, key, normalized: loose(topic), count: 0, latest: '',
+          modern: 0, types: new Set(), activities: new Set() };
         pairs.set(id, pair);
         add(byEvent, eventSet(events.map(loose)), pair);
-        add(byTopic, loose(topic), pair);
+        add(byTopic, pair.normalized, pair);
       }
       const pair = pairs.get(id);
       pair.count++;
+      if (r.date > pair.latest) {
+        pair.latest = r.date;
+        pair.events = events;
+      }
+      if (r.date >= '2017-01-01') pair.modern++;
       pair.types.add(r.type);
       pair.activities.add(r.activity);
     }
@@ -598,28 +613,43 @@
       const key = eventSet(events);
       const exact = pairs.get(JSON.stringify([key, row.topic]));
       const topic = loose(row.topic);
-      // Soneri Q&A can name a volume only in the subtitle. Also offer the
-      // report's joint Soneri + Parayan pair for that volume.
+      // A Soneri questions line may name the book only in Gujarati.
       const book = loose(parayanTopic(row));
-      const related = book !== 'parayan' && events.includes('Soneri Satsang')
-        ? (byTopic.get(book) || []).filter(p => p.events.includes('Soneri Satsang')) : [];
-      const candidates = new Set([...related, ...(byEvent.get(eventSet(events.map(loose))) || []),
-        ...(byTopic.get(topic) || [])]);
+      const qa = book !== 'parayan' && events.includes('Soneri Satsang')
+        && /questions?|q\s*&\s*a|પ્રશ્ન/i.test([row.title, row.subtitle].join(' '))
+        ? book.replace(/parayan$/, 'qa') : '';
+      const joint = (name) => (byTopic.get(name) || []).filter(p => p.events.includes('Soneri Satsang'));
+      const related = book !== 'parayan' && events.includes('Soneri Satsang') ? joint(book) : [];
+      // A broad topic alone is not evidence for changing the event.
+      const sameTopic = (byTopic.get(topic) || []).filter(p =>
+        topic !== 'generalsatsang' || !events.length || p.events.some(e => events.includes(e)));
+      const candidates = new Set([...(qa ? joint(qa) : []), ...related,
+        ...(byEvent.get(eventSet(events.map(loose))) || []), ...sameTopic]);
       candidates.delete(exact);
       const numbers = (s) => (s.match(/\d+/g) || []).join(',');
       const digits = numbers(row.topic || '');
+      const groups = (s) => eventSet((s || '').toUpperCase().match(/\b[A-Z]MHT\b/g) || []);
+      const audience = groups(row.topic);
       const options = [];
       for (const p of candidates) {
-        const other = loose(p.topic);
+        if (audience !== '[]' && groups(p.topic) !== audience) continue;
+        if (qa && p.normalized !== qa && p.normalized !== book) continue;
         if (digits && numbers(p.topic) !== digits) continue;
-        if (!digits && book !== 'parayan' && /aptavani/.test(other) && numbers(other) !== numbers(book)) continue;
-        const score = (other === topic || related.includes(p) ? 8 : 0) + (eventSet(p.events) === key ? 4 : 0)
-          + (row.type && p.types.has(row.type) ? 2 : 0)
+        if (!digits && book !== 'parayan' && /aptavani/.test(p.normalized) && numbers(p.normalized) !== numbers(book)) continue;
+        const specific = (p.normalized === topic && topic !== 'generalsatsang') || related.includes(p);
+        const score = (qa && p.normalized === qa ? 16 : specific ? 8 : 0)
+          + (p.key === key ? 4 : 0) + (row.type && p.types.has(row.type) ? 2 : 0)
           + (row.activity && p.activities.has(row.activity) ? 1 : 0);
         options.push({ pair: p, score });
       }
-      options.sort((a, b) => b.score - a.score || b.pair.count - a.pair.count);
-      return { count: exact?.count || 0, options: options.slice(0, 8).map(o => o.pair) };
+      // Prefer current conventions, then matching context. Frequency breaks
+      // same-year ties so a single unusual session doesn't dominate the list.
+      options.sort(({ pair: a, score: x }, { pair: b, score: y }) =>
+        Number(!!b.modern) - Number(!!a.modern) || y - x
+        || Number(b.latest.slice(0, 4)) - Number(a.latest.slice(0, 4))
+        || b.modern - a.modern || b.latest.localeCompare(a.latest) || b.count - a.count);
+      return { count: exact?.count || 0, latest: exact?.latest || '',
+        options: options.slice(0, 8).map(o => o.pair) };
     };
   }
 
@@ -657,6 +687,10 @@
         out[f] = Array.isArray(remembered[f]) ? remembered[f].slice() : remembered[f];
         flags[f] = 'Filled in from last time — check it.';
       }
+    }
+
+    if ((String(entry.subtitle || '').match(/\//g) || []).length >= 3 && out.events.includes('Soneri Satsang')) {
+      flags.topic = 'The questions line may be unreadable. Check the original image before choosing a topic.';
     }
 
     const placeText = entry.place || '';
@@ -1698,7 +1732,7 @@
     return issues;
   }
 
-  return { reportPairs, readImports, compareImports, sortByRaw, COLUMNS, BACKUP_COLUMNS, findDates, findTime, cleanTitle, similarity, readRows, classify,
+  return { isRecordingHistory, reportPairs, readImports, compareImports, sortByRaw, COLUMNS, BACKUP_COLUMNS, findDates, findTime, cleanTitle, similarity, readRows, classify,
            draftSessions, assignNumbers, masterId, sheetRows, fmtDuration, applyScan,
            learn, toIndian, fromIndian, sessionDay, half, camsFor, jobFolderName,
            sessionFolderName, folderPlan, sessionFromRecord, check, parseCities, findCity, cityOf, geolocation,

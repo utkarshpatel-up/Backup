@@ -394,13 +394,13 @@ function schedulePairPicker(row) {
     schedulePairPicker.records = records;
     schedulePairPicker.lookup = SCHEDULE.reportPairs(records);
   }
-  const { count, options } = schedulePairPicker.lookup(row);
-  const label = count ? 'In report × ' + count : 'New to report';
-  const title = 'Exact Event Type and Topic combinations in the loaded report. Choosing one replaces both fields.';
+  const { count, latest, options } = schedulePairPicker.lookup(row);
+  const label = count ? 'Seen × ' + count + ' · ' + latest.slice(0, 4) : 'New to HD history';
+  const title = 'HD and 4K from March 2013. Matches from 2017 onward come first. Year shows last use. Choosing one replaces both fields.';
   if (!options.length) return `<small class="sch-pair" title="${title}">${label}</small>`;
   return `<select class="sch-pair" data-pair="${row.key}" title="${title}" aria-label="Use report event and topic">
     <option value="">${label} · Compare pairs</option>
-    ${options.map(p => `<option value="${esc(JSON.stringify([p.events, p.topic]))}">${esc(p.events.join(' + '))} — ${esc(p.topic)} (×${p.count})</option>`).join('')}
+    ${options.map(p => `<option value="${esc(JSON.stringify([p.events, p.topic]))}">${esc(p.events.join(' + '))} — ${esc(p.topic)} (×${p.count} · ${p.latest.slice(0, 4)})</option>`).join('')}
   </select>`;
 }
 
@@ -411,7 +411,7 @@ function scheduleEventPick(key) {
   const existing = reportState().existing;
   if (scheduleEventPick.from !== existing) {
     scheduleEventPick.from = existing;
-    scheduleEventPick.partners = SCHEDULE.eventPartners(existing || []);
+    scheduleEventPick.partners = SCHEDULE.eventPartners((existing || []).filter(SCHEDULE.isRecordingHistory));
   }
   const have = (row.events || []).map((v) => String(v).toLowerCase());
   const often = new Map();
@@ -1046,7 +1046,10 @@ function knownValues(field) {
   for (const item of ((state.schedules && state.schedules.items) || [])) {
     for (const row of item.sessions || []) out.push(row[field]);
   }
-  for (const rec of ((state.report && state.report.existing) || [])) out.push(rec[field]);
+  for (const rec of ((state.report && state.report.existing) || [])) {
+    if ((field === 'events' || field === 'topic') && !SCHEDULE.isRecordingHistory(rec)) continue;
+    out.push(rec[field]);
+  }
   return out;
 }
 

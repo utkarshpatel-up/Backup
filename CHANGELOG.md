@@ -4,6 +4,13 @@ Each release's section is what the app shows under "What's new" when it offers t
 update. Add a `## <version>` section here before pushing the version tag (see
 [docs/RELEASING.md](docs/RELEASING.md)); the release build stops if it is missing.
 
+## 2.2.1
+
+- **Review schedules alongside the original poster.** Zoom in, switch between images and check possible duplicates or conflicting details before saving.
+- **Read English and Gujarati schedules offline.** Improved recognition of table rows, dates, times and Aptavani book numbers. Check highlighted entries against the original image.
+- **Keep Event Type and Topic consistent.** Compare pairs from your loaded HD and 4K report history since March 2013. Suggestions prioritise recordings from 2017 onward. Select a pair to fill both fields without changing past records.
+- **Keep corrections specific.** Similar titles with different subtitles or book numbers no longer share corrections automatically.
+
 ## 2.2.0
 
 - **Choose a verification mode.** Balanced is the new default. It checks file size and samples the beginning, middle and end. Fast checks size only. Choose Full to verify every copied byte. The app remembers your choice. Same-drive moves are checked by size.

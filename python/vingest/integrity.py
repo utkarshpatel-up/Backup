@@ -52,10 +52,23 @@ def publish(src, dst):
     """Atomic no-replace on Windows and macOS, including exFAT."""
     if os.name == "nt":
         os.rename(src, dst)
+    elif sys.platform == "darwin" and getattr(sys, "frozen", False):
+        # Run one exclusive move. A loader or native failure must never stop
+        # the worker or trigger a second, potentially destructive rename.
+        import subprocess
+        helper = Path(sys._MEIPASS) / "av-publish"
+        result = subprocess.run([str(helper), str(src), str(dst)], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if result.returncode < 0:
+            detail = result.stderr.decode(errors="replace").strip()[-500:]
+            raise OSError(f"Exclusive move stopped (signal {-result.returncode}) {detail}: {dst}")
+        if result.returncode:
+            raise OSError(result.returncode, os.strerror(result.returncode), str(dst))
     elif sys.platform in ("darwin", "linux"):
         import ctypes
         libc = ctypes.CDLL(None, use_errno=True)
         if sys.platform == "darwin":
+            libc.renamex_np.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
             rc = libc.renamex_np(os.fsencode(src), os.fsencode(dst), 4)  # RENAME_EXCL
         else:
             # exFAT cannot use hard links. AT_FDCWD and RENAME_NOREPLACE.

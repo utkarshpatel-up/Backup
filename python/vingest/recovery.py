@@ -40,15 +40,41 @@ def capture(plan):
     return plan
 
 
+def _confirmed_rename(target, staging, final):
+    """An interrupted rename or a 2.2.1 manifest failure can leave a stale ID.
+
+    Only rebind on the original volume when *every* filed clip still has
+    its recorded identity and the exact planned path under the final folder.
+    """
+    if (final.parent != staging.parent or final.name != target.get("rename_to")
+            or final.is_symlink() or not target.get("items")
+            or identity(final)[0] != target.get("volume")):
+        return False
+    for item in target["items"]:
+        dst = Path(item.get("final_dst") or item["dst"])
+        if (item.get("status") not in ("done", "skipped") or not dst.is_relative_to(final)
+                or ".." in dst.parts or dst.is_symlink() or not dst.is_file()
+                or not dst.resolve().is_relative_to(final.resolve())):
+            return False
+        expected = item.get("moved_id") or item.get("filed_id")
+        if not expected and item.get("relocating") and item.get("verification") == "relocated":
+            expected = item.get("source_id")
+        if not expected or identity(dst) != expected:
+            return False
+    return True
+
+
 def prepare(plan):
     """Fail before writing if a card, destination or partial move changed."""
     for target in plan["targets"]:
         staging = Path(target.get("staging_path") or target["session_path"])
         final = Path(target["session_path"])
         if target.get("folder_id") and not staging.exists():
-            if not final.is_dir() or identity(final)[:2] != target["folder_id"]:
+            final_id = identity(final)[:2] if final.is_dir() else None
+            if not final_id or (final_id != target["folder_id"] and not (
+                    _confirmed_rename(target, staging, final) and identity(final)[:2] == final_id)):
                 raise ValueError(f"Restore the original session folder or drive: {staging}")
-            target.update(staging_path=str(final), rename_to="", rename_from=final.name)
+            target.update(folder_id=final_id, staging_path=str(final), rename_to="", rename_from=final.name)
             for item in target["items"]:
                 item["dst"] = item.get("final_dst") or str(final / Path(item["dst"]).relative_to(staging))
             for match in target.get("existing_matches", []):
@@ -69,7 +95,7 @@ def prepare(plan):
                 if current != item.setdefault("source_id", current) or src.stat().st_size != item["size"]:
                     raise ValueError(f"Source changed: {src}")
             elif not (item.get("relocating") and dst.is_file()
-                      and identity(dst) == item.get("source_id")):
+                      and not dst.is_symlink() and identity(dst) == item.get("moved_id", item.get("source_id"))):
                 raise ValueError(f"Reconnect original source: {src}")
 
 def clean_interrupted(plan):

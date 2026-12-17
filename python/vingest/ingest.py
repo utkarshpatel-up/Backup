@@ -952,6 +952,32 @@ def validate_destination_paths(plan: dict) -> None:
                                  f"Shorten the folder or filename.")
 
 
+def _session_rename(target, staging, final):
+    """Follow our own rename even on filesystems with path-dependent file IDs."""
+    require_destination(target)
+    before = identity(staging)[:2]
+    # A short, exclusive marker travels with the folder. Close it before the
+    # rename (Windows). Don't accept a replacement directory on the same disk.
+    token = uuid4().bytes
+    name = ".av-" + uuid4().hex
+    marker = staging / name
+    with marker.open("xb") as stream:
+        stream.write(token)
+    try:
+        require_destination(target)
+        rename_retrying(staging, final)
+        marker = final / name
+        after = identity(final)[:2]
+        if (after[0] != before[0] or final.is_symlink() or marker.is_symlink()
+                or marker.read_bytes() != token or identity(final)[:2] != after):
+            raise OSError(f"Destination changed during rename: {final}")
+        target["folder_id"] = after
+    finally:
+        # A failed rename or disconnected drive must not remove a stranger's file.
+        if not marker.is_symlink() and marker.is_file() and marker.read_bytes() == token:
+            marker.unlink()
+
+
 def execute_plan(plan: dict, progress=None, should_cancel=None, checkpoint=None) -> dict:
     """Run a plan produced by build_plan. Safe to re-run: existing, verified
     destinations are skipped rather than recopied."""
@@ -1101,7 +1127,7 @@ def execute_plan(plan: dict, progress=None, should_cancel=None, checkpoint=None)
                         raise OSError("Source changed since planning")
                     item["source_id"] = identity(src)
                 if dst.exists() or dst.is_symlink():
-                    moved = (not src.exists() and item.get("source_id") == identity(dst)
+                    moved = (not src.exists() and item.get("moved_id", item.get("source_id")) == identity(dst)
                              and item.get("relocating") and not dst.is_symlink())
                     if not moved and not identical(src, dst, should_cancel):
                         raise OSError(f"Destination conflict at {dst}. Existing file left untouched")
@@ -1143,6 +1169,7 @@ def execute_plan(plan: dict, progress=None, should_cancel=None, checkpoint=None)
                 if relocate:
                     item["relocating"] = True
                     publish(src, dst)
+                    item["moved_id"] = identity(dst)
                     item["verification"] = "relocated"
                     done_bytes += item["size"]
                     problem = _verify_moved(dst, item["size"])
@@ -1226,12 +1253,21 @@ def execute_plan(plan: dict, progress=None, should_cancel=None, checkpoint=None)
             target["rename_from"] = staging.name
             target["rename_to"] = "" if final_name == staging.name else final_name
             target["session_path"] = str(final_path)
+            target["session_folder"] = final_name
             for item in target.get("items", []):
                 try:
                     rel = Path(item.get("dst", "")).relative_to(staging)
                 except ValueError:
                     continue
                 item["final_dst"] = str(final_path / rel)
+
+    # Keep evidence of the filed clips if we lose power between the folder
+    # rename and the next checkpoint on a volume with unstable directory IDs.
+    if checkpoint and not cancelled and not errors:
+        for target in plan.get("targets", []):
+            if target.get("rename_to"):
+                for item in target["items"]:
+                    item["filed_id"] = identity(Path(item["dst"]))
 
     # The folder rename happens last, and only if every file landed. Renaming
     # first would invalidate the source paths of anything living inside it, and
@@ -1262,8 +1298,7 @@ def execute_plan(plan: dict, progress=None, should_cancel=None, checkpoint=None)
             errors.append(record["message"])
         else:
             try:
-                require_destination(target)
-                rename_retrying(staging, final)
+                _session_rename(target, staging, final)
                 record["done"] = True
             except OSError as e:
                 record["locked"] = isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32)

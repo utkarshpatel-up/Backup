@@ -203,3 +203,90 @@ def test_exclusive_publish_preserves_late_collision(tmp_path):
     with pytest.raises(FileExistsError):
         publish(src, dst)
     assert src.read_bytes() == b"source" and dst.read_bytes() == b"other"
+
+
+def informal_pair(tmp_path):
+    raw = tmp_path / "RAW"
+    raw.mkdir()
+    clips = [raw / f"{n:05}_Full.MTS" for n in (0, 3)]
+    for path in clips:
+        path.write_bytes(path.name.encode())
+    plan = server.m_build_plan({"targets": [dict(
+        role="informal", source_root=str(raw), dest_root=str(tmp_path / "HDD"),
+        session_name="Event Dt-17-Dec-26", allow_no_master=True,
+        rename_camera_clips=True, direct_camera_folders=True,
+        cams={"0": list(map(str, clips))})]}, 1)
+    return dict(plan=plan, journal_dir=str(tmp_path / "journals"))
+
+
+def test_informal_new_folder_id_after_rename(tmp_path, monkeypatch):
+    from vingest import integrity, recovery
+    args = informal_pair(tmp_path)
+    original = integrity.identity
+
+    def path_based_id(path):
+        result = original(path)
+        if path.name.endswith("Clips-02"):
+            result[1] = "changed-after-rename"
+        return result
+
+    for module in (ingest, integrity, recovery):
+        monkeypatch.setattr(module, "identity", path_based_id)
+    result = server.m_execute_plan(args, 2)
+    assert result["completed"] and result["copied"] == 2 and result["renames"][0]["done"]
+    final = Path(result["plan"]["targets"][0]["session_path"])
+    assert final.name.endswith("Clips-02")
+    assert len(list(final.glob("*.MTS"))) == 2 and not list(final.glob(".av-*"))
+    assert len(list((final / "_manifest").glob("*.json"))) == 1
+    assert not recovery.pending(args["journal_dir"])
+
+
+@pytest.mark.parametrize("changed", ["none", "clip", "drive"])
+def test_old_informal_manifest_failure(tmp_path, changed):
+    from vingest import recovery
+    args = informal_pair(tmp_path)
+    plan = args["plan"]
+    recovery.prepare(plan)
+    target, = plan["targets"]
+    staging = Path(target["staging_path"])
+    staging.mkdir(parents=True)
+    target["folder_id"] = recovery.identity(staging)[:2]
+    final = Path(target["session_path"])
+    assert final.name.endswith("Clips-02") and final != staging
+    # Recreate a 2.2.1 saved job after the two moves and folder rename.
+    for item in target["items"]:
+        Path(item["src"]).rename(item["dst"])
+        item.update(status="done", relocating=True, verification="relocated", dst=item["final_dst"])
+    staging.rename(final)
+    target["folder_id"][1] = "old-id"
+    if changed == "drive":
+        target["volume"] = "wrong-drive"
+    if changed == "clip":
+        Path(target["items"][0]["dst"]).write_bytes(b"replaced")
+    recovery.checkpoint(recovery.journal_path(args["journal_dir"], plan["run_id"]), plan, {})
+    if changed != "none":
+        with pytest.raises(ValueError, match="Restore the original"):
+            server.m_execute_plan(args, 2)
+        assert not (final / "_manifest").exists()
+        assert recovery.pending(args["journal_dir"])
+    else:
+        result = server.m_execute_plan(args, 2)
+        assert result["completed"] and result["copied"] == 0 and result["skipped"] == 2
+        assert len(list((final / "_manifest").glob("*.csv"))) == 1
+        assert not recovery.pending(args["journal_dir"])
+
+
+def test_unrelated_folder_after_rename_gets_no_manifest(tmp_path, monkeypatch):
+    args = informal_pair(tmp_path)
+    target, = args["plan"]["targets"]
+    final = Path(target["session_path"])
+
+    def swap(staging, dst):
+        staging.rename(tmp_path / "disconnected")
+        dst.mkdir()
+
+    monkeypatch.setattr(ingest, "rename_retrying", swap)
+    result = server.m_execute_plan(args, 2)
+    assert not result["completed"]
+    assert not list(final.iterdir())
+    assert len(list((tmp_path / "disconnected").glob("*.MTS"))) == 2

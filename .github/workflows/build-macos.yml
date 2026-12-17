@@ -21,6 +21,16 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Test closing and reopening the Mac window
         run: VINGEST_PYTHON="$PWD/.venv-mac/bin/python" npm run test:electron
+      - name: Test the packaged worker with an exFAT disk image
+        run: |
+          set -eu
+          disk=$(mktemp -d)
+          mkdir "$disk/volume"
+          hdiutil create -size 256m -fs ExFAT -volname AVBTEST "$disk/test.dmg"
+          hdiutil attach -nobrowse -mountpoint "$disk/volume" "$disk/test.dmg"
+          trap 'hdiutil detach "$disk/volume"' EXIT
+          diskutil info "$disk/volume" | grep -i exfat
+          node scripts/test-packaged-copy.js dist/*/*.app/Contents/Resources/python/vingest-core "$disk/volume"
       - uses: actions/upload-artifact@v4
         with:
           name: AV-Backup-mac-${{ matrix.arch }}

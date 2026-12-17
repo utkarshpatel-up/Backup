@@ -4,6 +4,14 @@ Each release's section is what the app shows under "What's new" when it offers t
 update. Add a `## <version>` section here before pushing the version tag (see
 [docs/RELEASING.md](docs/RELEASING.md)); the release build stops if it is missing.
 
+## 2.2.2
+
+- **Mac backups to exFAT drives.** Fixed an error that could stop a master move or prevent a copied clip from reaching its final name.
+- **Informal backups on Windows and Mac.** AV Backup now checks that the renamed session folder is the same folder before writing its manifest, even when the drive changes its folder ID.
+- **Resume an unfinished backup.** If 2.2.1 reported a manifest failure after moving your clips, leave the folder in place and choose Review backup, then Resume backup. AV Backup checks the drive and file identities before reusing the moved clips.
+- **Schedule review.** The original image stays hidden after you turn it off. Date edits and refreshes also preserve the selected image and zoom.
+- **Copy engine.** Reopening a Mac window starts a fresh engine. Restart is blocked during active operations, and unexpected stops show more diagnostic information.
+
 ## 2.2.1
 
 - **Review schedules alongside the original poster.** Zoom in, switch between images and check possible duplicates or conflicting details before saving.

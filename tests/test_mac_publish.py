@@ -12,6 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from vingest import integrity
 
 
+if os.name == "nt":
+    pytest.skip("Mac publication uses POSIX rename and errno semantics", allow_module_level=True)
+
+
 def mac_move(monkeypatch, src, dst, code=errno.ENOTSUP):
     libc = Mock()
     libc.renamex_np.return_value = -1
@@ -22,7 +26,6 @@ def mac_move(monkeypatch, src, dst, code=errno.ENOTSUP):
         integrity.publish(src, dst)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows cannot replace an open file")
 def test_mac_unsupported_exclusive_rename(monkeypatch, tmp_path):
     src, dst = tmp_path / "master.mov", tmp_path / "session.mov"
     src.write_bytes(b"master")
@@ -44,7 +47,6 @@ def test_mac_real_errors_never_retry(monkeypatch, tmp_path, code):
     assert src.read_bytes() == b"master" and not dst.exists()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows cannot replace an open file")
 @pytest.mark.parametrize("changed", [True, False])
 def test_failed_move_only_cleans_own_empty_reservation(monkeypatch, tmp_path, changed):
     src, dst = tmp_path / "master.mov", tmp_path / "session.mov"

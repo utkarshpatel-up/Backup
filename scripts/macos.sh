@@ -136,6 +136,19 @@ case "$MODE" in
     "$VINGEST_PYTHON" scripts/check_macos_min.py dist
     for engine in dist/*/*.app/Contents/Resources/python/vingest-core; do
       node scripts/test-packaged-copy.js "$engine"
+      # Exercise a second filesystem on hosted Intel runners. The default
+      # volume supports RENAME_EXCL, but an exFAT SSD may return ENOTSUP.
+      if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$ARCH" = x64 ]; then
+        (
+          disk=$(mktemp -d)
+          mkdir "$disk/volume"
+          hdiutil create -size 256m -fs ExFAT -volname AVBTEST "$disk/test.dmg"
+          hdiutil attach -nobrowse -mountpoint "$disk/volume" "$disk/test.dmg"
+          trap 'hdiutil detach "$disk/volume"' EXIT
+          diskutil info "$disk/volume" | grep -i exfat
+          node scripts/test-packaged-copy.js "$engine" "$disk/volume"
+        )
+      fi
     done
     echo "DMG created in $ROOT/dist ($ARCH)."
     ;;

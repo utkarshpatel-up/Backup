@@ -163,6 +163,25 @@ async function run() {
   })()`);
   assert.deepEqual(review, [1, true, true, false]);
   console.log('PASS local image OCR, preview, zoom and schedule serialization');
+  const comparison = await w.webContents.executeJavaScript(`(() => {
+    const day = document.querySelector('input[data-f="d"]');
+    day.value = '12';
+    day.dispatchEvent(new Event('change'));
+    render();
+    const hidden = () => !document.getElementById('schCompare').checked
+      && document.getElementById('schPoster').disabled && document.getElementById('schImage').parentElement.hidden;
+    const afterEdit = hidden();
+    // Force a full schedule redraw even when the grid could be patched in place.
+    document.getElementById('content').painted = null;
+    render();
+    const afterRefresh = hidden();
+    document.getElementById('schCompare').click();
+    const image = document.getElementById('schImage');
+    return [state.schedule.sessions[0].date.slice(-2), afterEdit, afterRefresh,
+      !image.parentElement.hidden, image.classList.contains('zoom')];
+  })()`);
+  assert.deepEqual(comparison, ['12', true, true, true, true]);
+  console.log('PASS hidden original survives a date change and redraw and reopens on request');
   const chosen = await w.webContents.executeJavaScript(`(() => {
     const row = state.schedule.sessions[0];
     const original = row.topic;

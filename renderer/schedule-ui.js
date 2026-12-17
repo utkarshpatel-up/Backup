@@ -202,7 +202,7 @@ async function scheduleFileRows(s, file, label) {
   if (SCHEDULE_PICTURES.includes(ext)) {
     if (label) { s.busy = `Reading ${label}…`; render(); }
     const result = await window.api.ocrScheduleFile(file);
-    if (result.preview) schedulePreviews.get(s).push({ label: label || 'Original', url: result.preview });
+    if (result.preview) schedulePreviews.get(s).pictures.push({ label: label || 'Original', url: result.preview });
     for (const warning of result.warnings || []) s.importChecks.push([label, warning].filter(Boolean).join(' · '));
     return result.rows;
   }
@@ -226,7 +226,7 @@ async function readSchedule() {
   try {
     const parts = [];
     const rows = [];
-    schedulePreviews.set(s, []);
+    schedulePreviews.set(s, { pictures: [], visible: true, index: 0, zoom: false });
     s.importChecks = [];
     for (let i = 0; i < files.length; i++) {
       const label = files.length > 1 ? `file ${i + 1} of ${files.length}` : '';
@@ -1547,17 +1547,18 @@ function renderSchedulePage(regions = scheduleRegions()) {
     return `<div class="card"><div class="empty"><div class="big">🔎</div><div>${esc(s.busy)}</div>
       <div class="hint">Pictures are read on this computer; the first one takes a few seconds longer.</div></div></div>`;
   }
-  const pictures = schedulePreviews.get(s) || [];
+  const { pictures = [], visible, index, zoom } = schedulePreviews.get(s) || {};
   return `<div data-region="card">${regions.card}</div>
     <div data-region="note">${regions.note}</div>
     ${s.importChecks?.length ? `<details open class="note warn sch-checks">
       <summary>Review ${s.importChecks.length} import warning(s) · Untick unwanted duplicates before saving</summary>
       ${s.importChecks.map(item => `<div>${esc(item)}</div>`).join('')}</details>` : ''}
-    ${pictures.length ? `<label><input type="checkbox" id="schCompare" checked> Show original beside schedule</label>
-      <select id="schPoster" aria-label="Original schedule">${pictures.map((p, i) =>
-        `<option value="${i}">${esc(p.label)}</option>`).join('')}</select>` : ''}
+    ${pictures.length ? `<label><input type="checkbox" id="schCompare" ${visible ? 'checked' : ''}> Show original beside schedule</label>
+      <select id="schPoster" aria-label="Original schedule" ${visible ? '' : 'disabled'}>${pictures.map((p, i) =>
+        `<option value="${i}" ${index === i ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>` : ''}
     <div class="sch-review">
-    ${pictures.length ? `<div class="sch-poster"><img id="schImage" alt="Original schedule" src="${pictures[0].url}"></div>` : ''}
+    ${pictures.length ? `<div class="sch-poster" ${visible ? '' : 'hidden'}>
+      <img id="schImage" class="${zoom ? 'zoom' : ''}" alt="Original schedule" src="${pictures[index].url}"></div>` : ''}
     ${regions.rows.length ? `<div class="sch-scroll"><table class="sch-table">
       <thead data-region="thead">${regions.thead}</thead>
       <tbody data-region="rows">${regions.rows.join('')}</tbody></table></div>` : ''}
@@ -1978,14 +1979,19 @@ function wireSchedulePage() {
   const s = state.schedule;
   if (!s || s.busy) return;
   $('schClose')?.addEventListener('click', closeSchedule);
+  const preview = schedulePreviews.get(s);
   $('schCompare')?.addEventListener('change', e => {
+    preview.visible = e.target.checked;
     $('schImage').parentElement.hidden = !e.target.checked;
     $('schPoster').disabled = !e.target.checked;
   });
   $('schPoster')?.addEventListener('change', e => {
-    $('schImage').src = schedulePreviews.get(s)[Number(e.target.value)].url;
+    preview.index = Number(e.target.value);
+    $('schImage').src = preview.pictures[preview.index].url;
   });
-  $('schImage')?.addEventListener('click', e => e.target.classList.toggle('zoom'));
+  $('schImage')?.addEventListener('click', e => {
+    preview.zoom = e.target.classList.toggle('zoom');
+  });
   $('schAnother')?.addEventListener('click', () => openSchedule());
   $('schDrive')?.addEventListener('click', async () => {
     state.schFillPicking = !state.schFillPicking;

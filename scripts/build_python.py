@@ -144,15 +144,6 @@ def main() -> int:
            "--paths", str(ROOT / "python"),
            "--hidden-import", "vingest.server"]
 
-    if sys.platform == "darwin":
-        # Use the deployment target of the app, not the runner's version.
-        helper = ROOT / "build" / "av-publish"
-        helper.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["xcrun", "clang", f"-mmacosx-version-min={MACOS_MIN}",
-                        "-Os", "-Wall", "-Werror", str(ROOT / "scripts" / "macos_publish.c"),
-                        "-o", str(helper)], check=True)
-        cmd += ["--add-binary", f"{helper}{sep}."]
-
     if args.with_ffmpeg:
         binp = Path(args.with_ffmpeg)
         for tool in ("ffprobe", "ffmpeg"):

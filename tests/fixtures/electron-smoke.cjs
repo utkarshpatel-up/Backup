@@ -272,6 +272,8 @@ async function run() {
   const [, second] = await created;
   await once(second.webContents, 'did-finish-load');
   await waitFor(() => second.webContents.executeJavaScript('typeof state !== "undefined" && (state.engine.ready || !!state.engine.error) && !state.busy'));
+  assert.equal(await second.webContents.executeJavaScript('call("ping").then(() => state.engine.ready)'), true);
+  console.log('PASS reopened Mac window has a working engine');
   await second.webContents.executeJavaScript('state.schedule.label = "saved-on-app-quit"; scheduleRemember();');
   app.once('will-quit', () => {
     try {

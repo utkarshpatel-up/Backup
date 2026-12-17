@@ -1,3 +1,5 @@
 # The engine runs on the standard library alone. These are optional:
-xxhash>=3.4        # ~5x faster checksums than the stdlib fallback
+# Keep the Intel Mac wheel on the baseline x86-64 implementation of XXH3.
+xxhash==3.6.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+xxhash>=3.4 ; sys_platform != "darwin" or platform_machine != "x86_64"
 pyinstaller>=6.0   # only needed to build a distributable bundle

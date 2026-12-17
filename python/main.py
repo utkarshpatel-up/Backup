@@ -1,5 +1,6 @@
 """Entry point for both `python main.py` and the PyInstaller bundle."""
 
+import faulthandler
 import os
 import sys
 
@@ -12,6 +13,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 for _stream in (sys.stdin, sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8")
+
+# Capture native worker failures on the stderr pipe for the desktop app.
+if sys.stderr is not None:
+    faulthandler.enable()
 
 from vingest.server import main
 

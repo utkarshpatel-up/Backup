@@ -94,6 +94,13 @@ class PythonBridge {
                  : entry.reject(Object.assign(new Error(msg.error), { traceback: msg.traceback }));
         });
 
+        // A worker dying during a request can close its input before 'close'.
+        // Handle EPIPE here and reject pending requests with the final exit reason.
+        proc.stdin.on('error', (err) => {
+          stderrTail = (stderrTail + '\n' + err.message).slice(-4000);
+          if (proc.exitCode == null && proc.signalCode == null) proc.kill();
+        });
+
         proc.stderr.on('data', (d) => {
           stderrTail = (stderrTail + d.toString()).slice(-4000);
           this.onStatus({ state: 'stderr', text: d.toString() });
@@ -108,22 +115,24 @@ class PythonBridge {
           }
         });
 
-        proc.on('exit', (code) => {
+        // 'close' follows the final stderr output, including native crash diagnostics.
+        proc.on('close', (code, signal) => {
+          const reason = signal || `code ${code}`;
           clearTimeout(timer);
           if (!becameReady) {
             if (!attemptFinished) {
               attemptFinished = true;
-              failures.push(`${cmd}: exited with code ${code}${stderrTail ? ` (${stderrTail.trim()})` : ''}.`);
+              failures.push(`${cmd}: exited with ${reason}${stderrTail ? ` (${stderrTail.trim()})` : ''}.`);
               attempt(index + 1);
             }
             return;
           }
-          const err = new Error(`Python engine exited (code ${code}). ${stderrTail}`.trim());
+          const err = new Error(`Python engine exited (${reason}). ${stderrTail}`.trim());
           for (const [, entry] of this.pending) entry.reject(err);
           this.pending.clear();
           if (this.proc === proc) this.proc = null;
           this.ready = null;
-          this.onStatus({ state: 'exited', code, stderr: stderrTail });
+          this.onStatus({ state: 'exited', code, signal, error: err.message, stderr: stderrTail });
         });
       };
 

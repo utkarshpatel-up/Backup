@@ -134,6 +134,9 @@ case "$MODE" in
     # Every binary in the finished app must run on the oldest supported macOS
     # (12, Monterey); fail here rather than ship a DMG that cannot start there.
     "$VINGEST_PYTHON" scripts/check_macos_min.py dist
+    for engine in dist/*/*.app/Contents/Resources/python/vingest-core; do
+      node scripts/test-packaged-copy.js "$engine"
+    done
     echo "DMG created in $ROOT/dist ($ARCH)."
     ;;
 esac

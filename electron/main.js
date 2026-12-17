@@ -196,10 +196,12 @@ function createWindow() {
 }
 
 function createBridge() {
-  bridge = new PythonBridge({
-    onProgress: (msg) => send('py:progress', msg),
-    onStatus: (msg) => send('py:status', msg),
+  // A previous worker can finish shutting down after its replacement is ready.
+  const current = new PythonBridge({
+    onProgress: (msg) => { if (bridge === current) send('py:progress', msg); },
+    onStatus: (msg) => { if (bridge === current) send('py:status', msg); },
   });
+  bridge = current;
   return bridge;
 }
 
@@ -224,7 +226,10 @@ app.whenReady().then(() => {
   // Look once shortly after start; a failed check only shows in the sidebar.
   if (app.isPackaged) setTimeout(() => updater.check(), 10000);
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) {
+      if (!bridge) createBridge();
+      createWindow();
+    }
   });
 });
 
@@ -240,7 +245,9 @@ app.on('before-quit', (event) => {
 app.on('will-quit', () => globalShortcut.unregisterAll());
 
 app.on('window-all-closed', () => {
-  if (bridge) bridge.stop();
+  // macOS keeps the app running after the last window closes. Never hand
+  // a reopened window the worker whose stdin we just closed.
+  if (bridge) { bridge.stop(); bridge = null; }
   if (scheduleOcr) scheduleOcr.close();
   if (process.platform !== 'darwin') app.quit();
 });
@@ -263,6 +270,7 @@ handle('py:call', async (_e, { method, params, id }) => {
 handle('py:reserveId', () => bridge.reserveId());
 handle('py:cancel', (_e, targetId) => { bridge.cancel(targetId); return true; });
 handle('py:restart', async () => {
+  if (bridge?.pending.size) return { ok: false, error: 'Wait for the current engine operation to finish before restarting.' };
   if (bridge) bridge.stop();
   createBridge();
   try { return { ok: true, result: await bridge.start() }; }

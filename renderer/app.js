@@ -4963,14 +4963,16 @@ window.api.onStatus((msg) => {
   if (msg.state === 'ready') {
     state.engine = { ready: true, info: msg.info, error: null };
     $('engineDot').className = 'dot ok';
+    $('engineText').title = '';
     $('engineText').textContent = msg.info.ffprobe
       ? `Engine ready · Python ${msg.info.python}`
       : 'Engine ready · ffprobe missing';
     render();
   } else if (msg.state === 'exited') {
-    state.engine = { ready: false, info: null, error: `Engine stopped (code ${msg.code}).` };
+    state.engine = { ready: false, info: null, error: msg.error || `Engine stopped (${msg.signal || 'code ' + msg.code}).` };
     $('engineDot').className = 'dot err';
-    $('engineText').textContent = 'Engine stopped';
+    $('engineText').textContent = `Engine stopped (${msg.signal || 'code ' + msg.code})`;
+    $('engineText').title = state.engine.error;
     render();
   }
 });

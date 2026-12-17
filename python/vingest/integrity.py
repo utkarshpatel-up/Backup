@@ -1,4 +1,5 @@
 """Copy integrity and exclusive publication of completed files."""
+import errno
 import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -48,22 +49,36 @@ def require_destination(target, path=None):
         raise OSError(f"Destination changed. Reconnect the original drive: {root}")
 
 
+def _reserved_move(src, dst):
+    """Mac exFAT lacks RENAME_EXCL and hard links. Claim the name first.
+
+    Keep the empty file open and check its identity immediately before replacing
+    it or cleaning up. The check and rename are separate operations on exFAT.
+    """
+    with open(dst, "xb") as reservation:
+        original = os.fstat(reservation.fileno())
+
+        def still_ours():
+            current = os.lstat(dst)
+            return current.st_size == 0 and os.path.samestat(original, current)
+
+        if not still_ours():
+            raise FileExistsError(errno.EEXIST, "Destination changed", str(dst))
+        try:
+            os.replace(src, dst)
+        except OSError:
+            try:
+                if still_ours():
+                    os.unlink(dst)
+            except OSError:
+                pass  # Preserve the original move error if the volume disappeared.
+            raise
+
+
 def publish(src, dst):
-    """Atomic no-replace on Windows and macOS, including exFAT."""
+    """Prefer atomic exclusive rename. Reserve the name on older Mac filesystems."""
     if os.name == "nt":
         os.rename(src, dst)
-    elif sys.platform == "darwin" and getattr(sys, "frozen", False):
-        # Run one exclusive move. A loader or native failure must never stop
-        # the worker or trigger a second, potentially destructive rename.
-        import subprocess
-        helper = Path(sys._MEIPASS) / "av-publish"
-        result = subprocess.run([str(helper), str(src), str(dst)], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        if result.returncode < 0:
-            detail = result.stderr.decode(errors="replace").strip()[-500:]
-            raise OSError(f"Exclusive move stopped (signal {-result.returncode}) {detail}: {dst}")
-        if result.returncode:
-            raise OSError(result.returncode, os.strerror(result.returncode), str(dst))
     elif sys.platform in ("darwin", "linux"):
         import ctypes
         libc = ctypes.CDLL(None, use_errno=True)
@@ -75,6 +90,8 @@ def publish(src, dst):
             rc = libc.renameat2(-100, os.fsencode(src), -100, os.fsencode(dst), 1)
         if rc:
             err = ctypes.get_errno()
+            if sys.platform == "darwin" and err in (errno.ENOTSUP, errno.EOPNOTSUPP):
+                return _reserved_move(src, dst)
             raise OSError(err, os.strerror(err), str(dst))
     else:
         os.link(src, dst)

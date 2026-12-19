@@ -799,7 +799,7 @@ async function scheduleStartBackupInner(key) {
     added.role = 'template';
     await loadTemplate(added);
     if (!state.template) return;
-    state.scheduleRun = { key: row.key, id: plan.id, scheduleId: s.id };
+    state.scheduleRun = { key: row.key, uid: row.uid, id: plan.id, scheduleId: s.id };
     if (typeof syncUI !== 'undefined') syncUI.prepUndo = null;   // set up now: keep its numbers, as local mode does
     // Started but not yet finished: if this backup is interrupted, the row
     // offers "Clips only" to complete the session already on the drive.
@@ -884,7 +884,7 @@ async function scheduleClipsOnlyInner(key) {
   scheduleHoldNumbers(s);
   scheduleRemember();
   setBackupType(informal ? 'informal' : 'formal', true);
-  state.scheduleRun = { key: row.key, id: plan.id, scheduleId: s.id, clipsOnly: true };
+  state.scheduleRun = { key: row.key, uid: row.uid, id: plan.id, scheduleId: s.id, clipsOnly: true };
   try { await clipsOnlyInto(paths); } finally { if (typeof syncUI !== 'undefined') syncUI.preparing = false; }
   toast(`${plan.id}: ${row.duration ? `${row.duration}, ${row.clips} clip${Number(row.clips) === 1 ? '' : 's'} so far. ` : ''}`
     + 'Bring in the camera clips (Import camera cards, or Add files).', 'ok');
@@ -949,40 +949,64 @@ async function scheduleRefreshFiled(plan) {
   return filled;
 }
 
-/**
- * After a copy started from a schedule row: read the duration, clip and camera
- * counts back from the job folder(s) it filed into, the same way the drive scan
- * does, so the row is complete without a separate "Fill from drive". The row's
- * schedule may have been closed meanwhile; it is found among the past ones.
- */
+// For a known session use its final path, never a sibling selected by job number.
+// A stale duration on the row says nothing about whether this read succeeded.
+async function scheduleReadStats(row, targets) {
+  let partial, error;
+  for (const target of scheduleDurationOrder(targets)) {
+    try {
+      const stats = await call('schedule_session_stats', { root: target.session_path, kind: row.type },
+        { label: 'Reading backed-up session' });
+      if (!stats.clips) continue;
+      if (stats.seconds > 0 && !stats.unknown) return { stats };
+      partial ||= stats;
+    } catch (e) { error = scheduleError(e); }
+  }
+  if (partial) return { stats: partial, warning: 'Could not read every clip duration. Check the duration before saving.' };
+  return { warning: error || 'No readable session folder found.' };
+}
+
+function scheduleApplyStats(row, { stats, warning }) {
+  row.flags ||= {};
+  if (stats) {
+    row.clips = stats.clips;
+    row.cameras = stats.cams;
+    delete row.flags.clips;
+    delete row.flags.cameras;
+    if (!warning) row.duration = SCHEDULE.fmtDuration(stats.seconds);
+  }
+  if (warning) row.flags.duration = warning;
+  else delete row.flags.duration;
+}
+
 async function scheduleAfterRun(plan) {
   const run = state.scheduleRun;
   if (!run) return;
-  const s = ((state.schedules && state.schedules.items) || []).find((x) => x.id === run.scheduleId) || state.schedule;
-  if (!s) return;
-  const row = scheduleFind(run.key, s);
-  if (!row) return;
-  const jobs = [...new Set(scheduleDurationOrder(plan.targets || []).map((t) => parentDir(t.session_path)).filter(Boolean))];
-  for (const job of jobs) {
-    try {
-      const res = await call('schedule_scan', { root: job });
-      SCHEDULE.applyScan(s.sessions, s.starts, res.sessions);
-      if (row.duration) break;
-    } catch (_) { /* the copy itself succeeded; the row can still be filled from the drive */ }
+  const s = (state.schedules?.items || []).find(x => x.id === run.scheduleId)
+    || (state.schedule?.id === run.scheduleId ? state.schedule : null);
+  const row = s && (run.uid ? s.sessions.find(x => x.uid === run.uid) : scheduleFind(run.key, s));
+  if (!row) {
+    state.scheduleRun = null;
+    if (typeof syncRelease === 'function') await syncRelease();
+    return `${run.id}: the original schedule row was not found.`;
   }
+  const read = await scheduleReadStats(row, plan.targets || []);
+  scheduleApplyStats(row, read);
   row.backedUp = new Date().toISOString();
   s.saved = null;
   scheduleRemember();
-  if (typeof syncAccount === 'function' && syncAccount()) {
-    clearTimeout(scheduleRememberTimer); scheduleRememberTimer = null;
-    await syncCommit(syncUI.backupBase);
-  } else await scheduleFlush();
-  state.scheduleRun = null;
-  if (typeof syncRelease === 'function') await syncRelease();
-  toast(row.duration
-    ? `${run.id}: ${row.duration}, ${row.clips} clip${row.clips === 1 ? '' : 's'} — written to the event schedule.`
-    : `${run.id}: backed up, but its duration could not be read — use Fill durations from drive.`,
-  row.duration ? 'ok' : 'warn');
+  try {
+    if (typeof syncAccount === 'function' && syncAccount()) {
+      clearTimeout(scheduleRememberTimer); scheduleRememberTimer = null;
+      await syncCommit(syncUI.backupBase);
+    } else await scheduleFlush();
+  } catch (e) {
+    return `${run.id}: could not save the schedule. ${scheduleError(e)}`;
+  } finally {
+    state.scheduleRun = null;
+    if (typeof syncRelease === 'function') await syncRelease();
+  }
+  if (read.warning) return `${run.id}: ${read.warning}`;
 }
 
 /* ------------------------------------------------------------ page */
@@ -1729,7 +1753,7 @@ function scheduleRowMenu(key, e) {
     ['h264', 'H264 MM Backup…', 'HyperDeck Studio Mini SD card, named like the masters with the folder number in front',
       block || (informal ? 'Formal sessions only: the HyperDeck records the formal master.' : '')],
     ['rename', 'Rename backed-up folder to this row…',
-      'A session already on the drive(s) takes this row\'s folder and session name — on one drive or both', block],
+      'Refresh duration, clips and cameras from the session folder, even if its name already matches.', block],
   ], e, (act) => (act === 'clips' ? scheduleClipsOnly(key)
     : act === 'rename' ? scheduleRenameFolder(key) : scheduleEditCopy(key)));
 }
@@ -1851,41 +1875,42 @@ async function scheduleRenameFolderInner(key) {
     }
   } catch (e) { toast(scheduleError(e), 'err'); return; }
   const changes = plans.filter((p) => p.folders.length || p.files.length);
-  if (!changes.length) { toast(`${plan.id}: the folder already has this row's name.`, 'ok'); return; }
-  const lines = plans.map((p) => [
-    p.root,
-    ...p.folders.map((f) => `  ${f.rel_old}\n    → ${f.rel_new}`),
-    `  ${p.files.length} clip${p.files.length === 1 ? '' : 's'} renamed`,
-    ...p.notes.map((n) => `  ${n}`),
-  ].join('\n'));
-  const ok = await window.api.confirm({
-    message: `Rename ${plans.length === 1 ? 'this folder' : `these ${plans.length} folders`} to ${plan.id}?`,
-    detail: `${lines.join('\n\n')}\n\nClose any Explorer/Finder window or player showing these files first.`,
-    confirmLabel: 'Rename', danger: false,
-  });
-  if (!ok) return;
+  if (changes.length) {
+    const lines = plans.map((p) => [
+      p.root,
+      ...p.folders.map((f) => `  ${f.rel_old}\n    → ${f.rel_new}`),
+      `  ${p.files.length} clip${p.files.length === 1 ? '' : 's'} renamed`,
+      ...p.notes.map((n) => `  ${n}`),
+    ].join('\n'));
+    const ok = await window.api.confirm({
+      message: `Rename ${plans.length === 1 ? 'this folder' : `these ${plans.length} folders`} to ${plan.id}?`,
+      detail: `${lines.join('\n\n')}\n\nClose any Explorer/Finder window or player showing these files first.`,
+      confirmLabel: 'Rename', danger: false,
+    });
+    if (!ok) return;
+  }
+  const targets = plans.map(p => ({ session_path: p.final_path }));
+  // With no filesystem work, verify the selected folder before locking row numbers.
+  let read;
+  if (!changes.length) {
+    read = await scheduleReadStats(row, targets);
+    if (!read.stats) { toast(`${plan.id}: ${read.warning}`, 'warn'); return; }
+  }
   try { if (typeof syncProtect === 'function') await syncProtect(s, row); }
   catch (e) { toast(scheduleError(e), 'err'); return; }
   const errors = [];
   const removed = [];
-  for (const p of plans) {
+  for (const p of changes) {
     try {
       const r = await call('apply_session_rename', { plan: p }, { label: `Renaming ${p.old_name}` });
       errors.push(...r.errors);
       removed.push(...(r.removed || []));
     } catch (e) { errors.push(scheduleError(e)); }
   }
-  // The row takes its duration and clips from the renamed folder, an SSD first.
-  const finals = plans.map((p) => p.final_path).sort((a, b) =>
-    (SSD_NAME.test(scheduleDriveLabel(a)) ? 0 : 1) - (SSD_NAME.test(scheduleDriveLabel(b)) ? 0 : 1));
-  for (const f of finals) {
-    try {
-      const res = await call('schedule_scan', { root: parentDir(f) });
-      SCHEDULE.applyScan(s.sessions, s.starts, res.sessions);
-      if (row.duration) break;
-    } catch (_) { /* the rename stands; Fill durations from drive can read it later */ }
-  }
   if (!errors.length) {
+    read ||= await scheduleReadStats(row, targets);
+    if (!read.stats) { toast(`${plan.id}: renamed, but the row could not be refreshed. ${read.warning}`, 'warn'); return; }
+    scheduleApplyStats(row, read);
     row.startedAt = row.startedAt || new Date().toISOString();
     row.backedUp = row.backedUp || new Date().toISOString();
   }
@@ -1894,7 +1919,8 @@ async function scheduleRenameFolderInner(key) {
   scheduleRemember();
   if (typeof syncAccount === 'function' && syncAccount()) {
     clearTimeout(scheduleRememberTimer); scheduleRememberTimer = null;
-    await syncCommit(syncUI.backupBase).catch((e) => toast(scheduleError(e), 'err'));
+    try { await syncCommit(syncUI.backupBase); }
+    catch (e) { render(); toast(scheduleError(e), 'err'); return; }
   } else await scheduleFlush();
   render();
   if (errors.length) {
@@ -1902,9 +1928,11 @@ async function scheduleRenameFolderInner(key) {
       detail: `${errors.slice(0, 12).join('\n')}\n\nIf a folder is "in use", close the window or program `
         + 'showing it and run the rename again: what is already renamed is left as it is.',
       confirmLabel: 'OK', danger: true });
-  } else toast(`${plan.id}: renamed on ${plans.length} drive${plans.length === 1 ? '' : 's'}`
-    + `${row.duration ? ` — ${row.duration}, ${row.clips} clip${Number(row.clips) === 1 ? '' : 's'}` : ''}.`
-    + `${removed.length ? ` Removed the empty ${removed.join(', ')}.` : ''}`, 'ok');
+  } else {
+    const action = changes.length ? `Renamed on ${changes.length} drive${changes.length === 1 ? '' : 's'}. ` : '';
+    toast(`${plan.id}: ${action}Schedule updated from disk · ${row.clips} clip${row.clips === 1 ? '' : 's'} · ${read.warning || row.duration}`
+      + `${removed.length ? ` Removed the empty ${removed.join(', ')}.` : ''}`, read.warning ? 'warn' : 'ok');
+  }
 }
 
 /** Ctrl+D (Cmd+D on the Mac), as in Excel: fill this cell from the one above. */

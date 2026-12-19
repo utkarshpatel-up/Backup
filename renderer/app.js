@@ -3805,6 +3805,7 @@ async function doRun() {
     const r = state.runResult;
     if (r.plan) p = state.plan = r.plan;
     state.recovering = !finished(r);
+    let scheduleWarning;
     if (finished(r)) {
       await reconcileRunState(p, r);
       // The masters are filed and the folders named; remember where, so adding a
@@ -3813,7 +3814,7 @@ async function doRun() {
       for (const t of p.targets) state.filedSessions[filedKeyFor(t.source_root)] = t.session_path;
       // Started from an event schedule row: read its duration back into the row.
       const fromRow = !!state.scheduleRun;
-      await scheduleAfterRun(p);
+      scheduleWarning = await scheduleAfterRun(p);
       // Not started from a row (a camera added after the first copy, Clips only
       // from Sources): the rows of the sessions it filed are read again (#52).
       if (!fromRow && typeof scheduleRefreshFiled === 'function') await scheduleRefreshFiled(p);
@@ -3842,7 +3843,8 @@ async function doRun() {
     }
     // A session folder left with its old name because it was open: say who has it.
     if ((r.renames || []).some((rn) => !rn.done && rn.locked)) lockedRenameCheck();
-    toast(runLabel(r), !finished(r) ? (r.cancelled ? 'warn' : 'err') : 'ok');
+    if (scheduleWarning) toast(`${runLabel(r)} · ${scheduleWarning}`, 'warn');
+    else toast(runLabel(r), !finished(r) ? (r.cancelled ? 'warn' : 'err') : 'ok');
     render();
   } catch (e) { toast(e.message, 'err'); }
 }

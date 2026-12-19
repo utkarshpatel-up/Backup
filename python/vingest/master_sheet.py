@@ -127,6 +127,59 @@ def _master_totals(session: Path, exts):
     return seconds, count
 
 
+def session_stats(root: str, kind: str) -> dict:
+    """Read exactly one known session without guessing its row from folder names."""
+    from .probe import probe
+
+    if kind not in ("Formal", "Informal"):
+        raise ValueError("Choose a Formal or Informal session.")
+    session = Path(root)
+    if not session.is_dir():
+        raise ValueError(f"Session folder not found: {session}")
+
+    def fail(error):
+        raise error
+
+    cameras = set()
+    clips = unknown = 0
+    seconds = 0.0
+    for directory, dirs, files in os.walk(session, onerror=fail):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "_manifest"]
+        folder = Path(directory)
+        rel = folder.relative_to(session).parts
+        for name in files:
+            path = folder / name
+            if name.startswith(".") or path.suffix.lower() not in CLIP_COUNT_EXTS:
+                continue
+            if rel:
+                offset = int(rel[0].lower() in structure.CLIPS_ALIASES)
+                if len(rel) > offset and _is_cam_folder(rel[offset]):
+                    cameras.add(rel[:offset + 1])
+                if kind == "Formal":
+                    continue  # Camera inserts never contribute to master duration.
+            clips += 1
+            # Transport-stream clock samples can miss the last frames of
+            # every clip. Prefer the stream duration to avoid cumulative drift.
+            transport = path.suffix.lower() in (".mts", ".m2ts", ".ts")
+            duration = None if transport else get_duration(str(path))
+            if not duration or duration < 0:
+                try:
+                    duration = probe(path).duration
+                except (OSError, RuntimeError):
+                    duration = None
+            if transport and (not duration or duration < 0):
+                duration = get_duration(str(path))
+            if duration and duration > 0:
+                seconds += duration
+            else:
+                unknown += 1
+
+    if not clips:
+        raise ValueError(f"No {'master ' if kind == 'Formal' else ''}clips found in {session}")
+    return {"clips": clips, "cams": len(cameras), "unknown": unknown,
+            "seconds": None if unknown else round(seconds, 2)}
+
+
 def scan(root: str, extensions=None, progress=None) -> list[dict]:
     """Every session folder under `root`: {project, tag, number, date, seconds,
     clips, cams, folder, path}. A session is a direct, non-camera child of a

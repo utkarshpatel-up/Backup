@@ -372,3 +372,80 @@ test('editing a team report cell back to its original text takes the orange off,
   assert.equal('edited' in rec(), false, 'nothing left edited');
   assert.equal(f.run('reportRecords().all[0].edited'), undefined, 'plain again');
 });
+
+function readbackFixture(changed = false) {
+  const f = fixture();
+  const row = { key: 1, uid: crypto.randomUUID(), date: '2026-12-17', include: true, type: 'Informal',
+    folder: 2643, session: '1', author: 'DD', format: 'HD', city: 'Adalaj', place: 'Hall',
+    topic: 'Test', activity: 'General', events: ['General'], languages: ['Gujarati'], flags: {},
+    duration: '1h 0m 0s', clips: 99, cameras: 4 };
+  f.state.schedule = { id: 'event', sessions: [row, { ...row, key: 2, uid: crypto.randomUUID(), session: '2' }],
+    starts: { formal: 3082, informal: 2643 }, defaults: {} };
+  f.state.schedules.items.push(f.state.schedule);
+  f.c.pathKey = x => x.toLowerCase();
+  f.c.findSessionCopies = async () => null;
+  f.api.pickFolder = async () => changed ? '/job/old' : '/job/final';
+  f.api.confirm = async () => true;
+  f.c.toast = (...args) => f.calls.push(['toast', ...args]);
+  f.c.call = async (method, p) => {
+    f.calls.push([method, p]);
+    if (method === 'list_volumes') return { volumes: [] };
+    if (method === 'plan_session_rename') return { root: p.session_path, final_path: '/job/final',
+      files: [], folders: changed ? [{ rel_old: 'old', rel_new: 'final' }] : [], notes: [] };
+    if (method === 'apply_session_rename') return { errors: [] };
+    if (method === 'schedule_session_stats' && p.root === '/job/final') return { seconds: 120, clips: 2, cams: 1 };
+    throw new Error('Cannot read ' + p.root);
+  };
+  return f;
+}
+
+for (const changed of [false, true]) test('refresh only selected row when rename changes folder = ' + changed, async () => {
+  const f = readbackFixture(changed);
+  await f.run('scheduleRenameFolderInner(1)');
+  const commit = f.calls.filter(c => c[0] === 'commit').at(-1);
+  assert.ok(commit, JSON.stringify(f.calls));
+  const [row, other] = commit[1].snapshot.schedules.items[0].sessions;
+  assert.equal(row.duration, f.c.window.VIngestSchedule.fmtDuration(120));
+  assert.equal(row.clips, 2);
+  assert.equal(row.cameras, 1);
+  assert.ok(row.backedUp);
+  assert.equal(other.clips, 99);
+  assert.equal(f.calls.filter(c => c[0] === 'apply_session_rename').length, Number(changed));
+});
+
+test('first backup retries another destination despite stale duration and follows stable row id', async () => {
+  const f = readbackFixture();
+  f.run("syncUI.status = {mode:'local'}");
+  f.state.scheduleRun = { scheduleId: 'event', key: 2, uid: f.state.schedule.sessions[0].uid };
+  await f.run("scheduleAfterRun({targets:[{session_path:'/job/final'}, {role:'prores', session_path:'/missing'}]})");
+  assert.deepEqual(f.calls.filter(c => c[0] === 'schedule_session_stats').map(c => c[1].root), ['/missing', '/job/final']);
+  const [row, other] = f.calls.find(c => c[0] === 'store')[2].items[0].sessions;
+  assert.equal(row.clips, 2);
+  assert.equal(other.clips, 99);
+});
+
+test('partial duration updates counts without replacing duration with a partial sum', async () => {
+  const f = readbackFixture();
+  const row = f.state.schedule.sessions[0];
+  f.c.call = async () => ({ seconds: null, unknown: 1, clips: 3, cams: 1 });
+  f.run("syncUI.status = {mode:'local'}");
+  f.state.scheduleRun = { scheduleId: 'event', key: 1 };
+  const warning = await f.run("scheduleAfterRun({targets:[{session_path:'/job/final'}]})");
+  assert.match(warning, /duration/);
+  assert.match(row.flags.duration, /duration/);
+  assert.equal(row.duration, '1h 0m 0s');
+  assert.equal(row.clips, 3);
+});
+
+test('unreadable unchanged folder does not mark a pending session as backed up', async () => {
+  const f = readbackFixture();
+  const call = f.c.call;
+  f.c.call = async (method, p) => {
+    if (method === 'schedule_session_stats') throw new Error('No clips');
+    return call(method, p);
+  };
+  await f.run('scheduleRenameFolderInner(1)');
+  assert.equal(f.state.schedule.sessions[0].backedUp, undefined);
+  assert.equal(f.calls.some(c => c[0] === 'commit'), false);
+  assert.equal(f.calls.at(-1)[2], 'warn');
+});

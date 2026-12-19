@@ -420,6 +420,10 @@ def m_schedule_read_table(p, _id):
     return {"rows": master_sheet.read_table(p["path"])}
 
 
+def m_schedule_session_stats(p, _id):
+    return master_sheet.session_stats(p["root"], p["kind"])
+
+
 def m_schedule_scan(p, req_id):
     """Durations, clip and camera counts of every session folder under `root`,
     for filling in the master rows drafted from a schedule."""

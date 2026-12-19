@@ -154,3 +154,38 @@ def test_find_sessions_finds_each_ssds_copy_by_name_or_marker(tmp_path):
     found = master_sheet.find_sessions(roots, "3058 Dt-03 Nov 2026", "Valsad Khatmuhurt M. Dt-03-Nov-26")
     assert [f["session_path"] for f in found] == [str(m), str(g)]
     assert server.METHODS["schedule_find_sessions"]
+
+
+def test_read_exact_session(tmp_path):
+    root = tmp_path / "job" / "session"
+    make_wav(root.parent / "other" / "other.wav", 30)
+    make_wav(root / "master.wav", 10)
+    make_wav(root / "Clips for Insert" / "Cam-01" / "one.wav", 2)
+    make_wav(root / "Clips for Insert" / "Cam-01" / "two.wav", 3)
+    make_wav(root / "._master.wav", 80)
+    read = server.METHODS["schedule_session_stats"]
+    assert read({"root": str(root), "kind": "Formal"}, 1) == dict(
+        seconds=10, clips=1, cams=1, unknown=0)
+    assert master_sheet.session_stats(root, "Informal") == dict(
+        seconds=15, clips=3, cams=1, unknown=0)
+
+
+def test_session_duration_fallback(tmp_path, monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+    from vingest import probe
+
+    with pytest.raises(ValueError, match="No master"):
+        master_sheet.session_stats(tmp_path, "Formal")
+    make_wav(tmp_path / "one.wav", 5)
+    (tmp_path / "two.MTS").write_bytes(b"unreadable")
+    monkeypatch.setattr(probe, "probe", lambda path: SimpleNamespace(duration=None))
+    assert master_sheet.session_stats(tmp_path, "Informal") == dict(
+        seconds=None, clips=2, cams=0, unknown=1)
+    # Prefer the full stream duration over approximate clock samples.
+    read_header = master_sheet.get_duration
+    monkeypatch.setattr(master_sheet, "get_duration",
+                        lambda path: 3.9 if path.endswith(".MTS") else read_header(path))
+    assert master_sheet.session_stats(tmp_path, "Informal")["seconds"] == 8.9
+    monkeypatch.setattr(probe, "probe", lambda path: SimpleNamespace(duration=4))
+    assert master_sheet.session_stats(tmp_path, "Informal")["seconds"] == 9

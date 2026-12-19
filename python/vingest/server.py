@@ -433,9 +433,14 @@ def m_schedule_scan(p, req_id):
             "sessions": master_sheet.scan(p["root"], progress=_progress(req_id))}
 
 
+def m_sole_formal_session(p, _id):
+    return {"session_path": master_sheet.sole_formal_session(p["root"])}
+
+
 def m_schedule_find_sessions(p, _id):
     """Where a session already sits on the connected drives: one entry per drive."""
-    return {"found": master_sheet.find_sessions(p.get("roots") or [], p["job"], p["session"])}
+    return {"found": master_sheet.find_sessions(p.get("roots") or [], p["job"], p["session"],
+                                                strict=p.get("strict", False))}
 
 
 def m_schedule_write(p, _id):

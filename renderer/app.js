@@ -276,7 +276,7 @@ function clipsOnlyReady() {
   const f = footageSources();
   // No source drive added: the simple, informal-style path — one chosen session
   // is enough, and the clips are brought in by hand on the Cameras page.
-  if (!f.length) return !!state.filedSessions.other;
+  if (state.filedSessions.other || !f.length) return !!state.filedSessions.other;
   return f.every((s) => state.filedSessions[filedKeyFor(s.path)]);
 }
 
@@ -326,8 +326,8 @@ function destOf(src) {
  */
 function filedKeyFor(srcPath) {
   if (isInformal()) return 'informal';
-  if (state.clipsOnly && !footageSources().length) {
-    // Clips-only with no source drive can file into the session's copy on each
+  if (state.clipsOnly && state.filedSessions.other) {
+    // Clips-only with explicit destinations can file into the session's copy on each
     // SSD: the second copy is keyed by the folder it sits in.
     const second = state.filedSessions.other2;
     return second && srcPath && pathKey(srcPath) === pathKey(parentDir(second)) ? 'other2' : 'other';
@@ -338,6 +338,7 @@ function filedKeyFor(srcPath) {
 /** The shoot date the folder name states, if any. */
 function sessionDate() {
   if (state.template) return state.template.session_date || null;
+  if (state.clipsOnly && state.clipsOnlyDate) return state.clipsOnlyDate;
   const d = primarySource() ? state.detected[primarySource().path] : null;
   return (d && d.session_date) || (state.clipsOnly && state.clipsOnlyDate) || null;
 }
@@ -1320,7 +1321,7 @@ function clipsOnlySessions() {
     return state.filedSessions.informal ? [state.filedSessions.informal] : [];
   }
   const f = footageSources();
-  if (!f.length) {
+  if (state.filedSessions.other || !f.length) {
     return [state.filedSessions.other, state.filedSessions.other2].filter(Boolean);
   }
   return f.map((s) => state.filedSessions[filedKeyFor(s.path)]).filter(Boolean);
@@ -1353,64 +1354,53 @@ function clipsOnlyCardHtml() {
   </div>`;
 }
 
+async function chooseClipCopies(first, twin) {
+  if (!twin || pathKey(first) === pathKey(twin)) return [first];
+  const both = await window.api.confirm({
+    message: 'Add camera clips to both drives?',
+    detail: `First copy:\n${first}\n\nOther copy:\n${twin}\n\n“Only this one” updates the first copy alone. Masters stay in place.`,
+    confirmLabel: 'Both drives', cancelLabel: 'Only this one', danger: false,
+  });
+  return both ? [first, twin] : [first];
+}
+
+async function pickClipSession(title, informal) {
+  const folder = await window.api.pickFolder(title);
+  if (!folder) return [];
+  const d = await call('detect_structure', { root: folder }, { label: 'Reading session' });
+  const first = d.session_path || folder;
+  return informal ? [first] : chooseClipCopies(first, await findSessionCopies(first, true));
+}
+
 async function enterClipsOnly() {
-  // Chosen by hand here, so it is not a schedule row's backup.
-  state.scheduleRun = null;
-  if (typeof syncRelease === 'function') await syncRelease();
-  if (isInformal()) {
-    const folder = await window.api.pickFolder(
-      'Choose the existing session folder to add clips to');
-    if (!folder) return;
-    let d;
+  const informal = isInformal();
+  let paths;
+  if (!informal) {
     try {
-      d = await call('detect_structure', { root: folder }, { label: 'Reading session' });
-    } catch (e) { toast(e.message, 'err'); return; }
-    const sessionPath = d.session_path || folder;
-    state.informalDest = parentDir(sessionPath);
-    state.template = null; state.templates = [];
-    state.filedSessions = { informal: sessionPath };
-  } else {
-    const sources = footageSources();
-    if (!sources.length) {
-      // Simple path, just like informal: pick the existing session folder and go.
-      // The late clips are added by hand on the Cameras page (Add files / folder).
-      const folder = await window.api.pickFolder(
-        'Choose the existing session folder to add clips to');
-      if (!folder) return;
-      let d;
+      const vols = await call('list_volumes', {});
+      state.volumes = vols.volumes || state.volumes;
+    } catch (_) { /* keep the current drive list */ }
+    const source = primarySource();
+    if (source && !state.clipsOnly) {
+      let first;
       try {
-        d = await call('detect_structure', { root: folder }, { label: 'Reading session' });
-      } catch (e) { toast(e.message, 'err'); return; }
-      const first = d.session_path || folder;
-      state.filedSessions = { other: first };
-      // The same session on the other SSD: offer to file the clips there too.
-      const twin = await findSessionCopies(first);
-      if (twin && await window.api.confirm({
-        message: 'Add the clips to both SSD copies?',
-        detail: `The same session is also on another drive:\n${twin}\n\nChoose "Only this one" to file into ${first} alone.`,
-        confirmLabel: 'Both copies', cancelLabel: 'Only this one', danger: false,
-      })) state.filedSessions.other2 = twin;
-    } else {
-      // Source drive(s) already added: file into each drive's own session folder,
-      // so a two-SSD job updates both copies in one pass.
-      const filed = {};
-      for (const s of sources) {
-        const folder = await window.api.pickFolder(
-          `Choose the existing session folder for ${s.label}`);
-        if (!folder) return;               // cancelled — leave any prior state intact
-        let d;
-        try {
-          d = await call('detect_structure', { root: folder }, { label: 'Reading session' });
-        } catch (e) { toast(e.message, 'err'); return; }
-        const sessionPath = d.session_path || folder;
-        filed[filedKeyFor(s.path)] = sessionPath;
-        s.dest = parentDir(sessionPath);
-        state.detected[s.path] = d;
-      }
-      state.filedSessions = filed;
+        const result = await call('sole_formal_session', { root: destOf(source) },
+          { label: 'Looking for an existing session' });
+        first = result.session_path;
+      } catch (_) { /* fall back to choosing the session */ }
+      if (first && await window.api.confirm({
+        message: 'Add camera clips to this existing session?', detail: first,
+        confirmLabel: 'Use this folder', cancelLabel: 'Choose another…', danger: false,
+      })) paths = await chooseClipCopies(first, await findSessionCopies(first, true));
     }
   }
-  await finishClipsOnlyEntry();
+  try {
+    paths ||= await pickClipSession('Choose the existing session folder to add clips to', informal);
+  } catch (e) { toast(e.message, 'err'); return; }
+  if (!paths.length) return;
+  state.scheduleRun = null;
+  if (typeof syncRelease === 'function') await syncRelease();
+  await clipsOnlyInto(paths, true);
 }
 
 /**
@@ -1418,11 +1408,13 @@ async function enterClipsOnly() {
  * them on the drives): one per SSD copy, at most two. Any source drives and
  * structure set up for another backup are put aside.
  */
-async function clipsOnlyInto(paths) {
+async function clipsOnlyInto(paths, keepSources = false) {
   const list = paths.filter(Boolean);
   if (!list.length) return;
   state.template = null; state.templates = [];
-  state.sources = [];
+  // Loaded footage supplies camera files. Only the chosen folders receive them.
+  state.sources = keepSources ? footageSources() : [];
+  state.renameBase = null;
   if (isInformal()) {
     state.informalDest = parentDir(list[0]);
     state.filedSessions = { informal: list[0] };
@@ -1433,7 +1425,7 @@ async function clipsOnlyInto(paths) {
 }
 
 /** The other connected drives' copy of a session folder, or null. */
-async function findSessionCopies(sessionPath) {
+async function findSessionCopies(sessionPath, strict = false) {
   try {
     const job = parentDir(sessionPath);
     // Every other connected drive: not the one this copy sits on.
@@ -1443,7 +1435,7 @@ async function findSessionCopies(sessionPath) {
     if (!roots.length) return null;
     const jobName = job.split(/[\\/]/).pop();
     const r = await call('schedule_find_sessions',
-      { roots, job: jobName, session: sessionPath.split(/[\\/]/).pop() });
+      { roots, strict, job: jobName, session: sessionPath.split(/[\\/]/).pop() });
     const other = (r.found || []).find((f) => pathKey(f.session_path) !== pathKey(sessionPath));
     return other ? other.session_path : null;
   } catch (_) {
@@ -1453,7 +1445,7 @@ async function findSessionCopies(sessionPath) {
 
 /** The "second SSD copy" control on the clips-only card, when it applies. */
 function secondCopyButton() {
-  if (!state.clipsOnly || isInformal() || footageSources().length || !state.filedSessions.other) return '';
+  if (!state.clipsOnly || isInformal() || !state.filedSessions.other) return '';
   return state.filedSessions.other2
     ? '<button class="sm ghost" id="btnSecondCopyOff">Only the first copy</button>'
     : '<button class="sm" id="btnSecondCopy">＋ Second SSD copy…</button>';
@@ -1485,9 +1477,10 @@ function dropSecondCopy() {
 }
 
 async function finishClipsOnlyEntry() {
+  const pool = !isInformal() && footageSources().length ? primarySource() : null;
   state.clipsOnly = true;
   state.mastersFiled = true;              // reuse the in-place, no-master plan path
-  state.masters = {}; state.masterSource = null;
+  state.masters = {}; state.masterSource = pool?.path || null;
   state.plan = null; state.namingPreview = null; state.runResult = null;
   // The folder's date drives the session-date / other-day defaults on the
   // Cameras page from its first load (no structure zip supplies it here).
@@ -2836,7 +2829,9 @@ function renderCameras() {
   }).join('');
 
   const drives = isInformal() ? [] : footageSources();
-  const pairInfo = drives.length > 1
+  const pairInfo = state.clipsOnly && !isInformal()
+    ? `<div class="note info">Adding camera clips to ${clipsOnlySessions().map(esc).join('<br>')}</div>`
+    : drives.length > 1
     ? `<div class="note info">These clips are filed to <b>all ${drives.length} drives</b>
          (${drives.map((d) => esc(d.label)).join(', ')}) — the SSDs are kept as identical
          backups. Each drive keeps its own master (${drives.map((d) => esc(d.role)).join(' / ')}).</div>`
@@ -3209,16 +3204,13 @@ function buildSpec() {
   };
   const cams = camsFor((p) => p);
   const footage = footageSources();
-  if (isInformal() || !footage.length) {
-    // Informal, or a clips-only run with no source drive added: one logical
-    // target filing into a single chosen folder ...
-    targets.push(targetFor(a, cams, isInformal() ? [] : chosenPaths(a)));
-    // ... and the same clips into the session's copy on the other SSD.
-    const second = !isInformal() && state.clipsOnly && state.filedSessions.other2;
-    if (second) {
-      const root = parentDir(second);
-      targets.push(targetFor({ path: root, dest: root, label: 'Second copy', kind: 'folder', role: 'other' }, cams, []));
+  if (!isInformal() && state.clipsOnly && state.filedSessions.other) {
+    for (const session of clipsOnlySessions()) {
+      const root = parentDir(session);
+      targets.push(targetFor({ path: root, dest: root, role: 'other' }, cams, []));
     }
+  } else if (isInformal() || !footage.length) {
+    targets.push(targetFor(a, cams, isInformal() ? [] : chosenPaths(a)));
   } else {
     // Every selected footage drive becomes its own copy of the session folder.
     // Drives that happen to share a codec role (both ProRes, both H.265, both
@@ -3249,7 +3241,7 @@ function renderCopy() {
       <p class="hint">Every source file is probed and its destination name worked out.
         Nothing is written to disk at this stage.${isInformal()
           ? ' Every camera clip rename will be shown for approval.' : ''}</p>
-      ${!isInformal() && footageSources().length > 1
+      ${!state.clipsOnly && !isInformal() && footageSources().length > 1
         ? `<div class="note info">The camera selection will be copied to
         <b>all ${footageSources().length} destination drives</b>. Each drive keeps its own
         selected master.</div>` : ''}
@@ -3784,7 +3776,7 @@ async function doRun() {
       ? 'There is no master. Clips are placed into their assigned camera folders and renamed '
         + 'in modified-time order. Same-drive files are relocated; files from a card or another drive are copied.\n'
       : 'The master moves into the folder on its own drive. Camera clips are copied to '
-        + `${footageSources().length > 1 ? 'every selected drive' : 'the drive'}. `
+        + `${p.targets.length > 1 ? 'every selected drive' : 'the drive'}. `
         + 'Nothing is deleted — clear the cards yourself afterwards.\n') +
       (renames ? `\nFolder rename:${renames}\n` : '') +
       '\nThe folder is renamed only after every file lands successfully.'
@@ -3792,6 +3784,11 @@ async function doRun() {
         + 'but no clips were assigned to them.' : ''),
     confirmLabel: 'Go ahead',
     danger: false,
+    ...(state.clipsOnly && !isInformal() && !renames ? {
+      message: `Add camera clips to ${p.targets.length === 1 ? 'this session' : 'both sessions'}?`,
+      detail: p.targets.map(t => t.session_path).join('\n')
+        + '\n\nMasters stay in place. Same-drive clips may be moved. Clips from other drives are copied.',
+    } : {}),
     ...(missing.length ? {
       message: `Proceed with ${missing.length} camera(s) missing?`,
       confirmLabel: `Proceed with ${missing.length} camera${missing.length === 1 ? '' : 's'} missing`,

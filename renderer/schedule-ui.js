@@ -846,16 +846,18 @@ async function scheduleClipsOnlyInner(key) {
   let found = [];
   try {
     const r = await call('schedule_find_sessions',
-      { roots: (state.volumes || []).map((v) => v.path), job: plan.jobName, session: plan.sessionName },
+      { roots: (state.volumes || []).map((v) => v.path), job: plan.jobName, session: plan.sessionName, strict: plan.type === 'Formal' },
       { label: `Looking for ${plan.id} on the drives` });
     found = r.found || [];
-  } catch (e) { toast(scheduleError(e), 'err'); return; }
+  } catch (_) { /* offer the manual folder picker below */ }
   const informal = plan.type === 'Informal';
   // SSD-named drives first: they take the clips and give the row its duration.
   found = found.map((f, i) => ({ f, i, r: SSD_NAME.test(scheduleDriveLabel(f.session_path)) ? 0 : 1 }))
     .sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.f);
   let paths = found.map((f) => f.session_path).slice(0, informal ? 1 : 2);
-  if (paths.length) {
+  if (paths.length === 2) {
+    paths = await chooseClipCopies(...paths);
+  } else if (paths.length) {
     const ok = await window.api.confirm({
       message: `Add camera clips to ${plan.id}'s existing session?`,
       detail: `${paths.join('\n')}\n\nThe master and the folder name are left as they are; `
@@ -865,21 +867,16 @@ async function scheduleClipsOnlyInner(key) {
     });
     if (!ok) return;
   } else {
-    // Not on a connected drive under that name: let the operator point at it.
-    const folder = await window.api.pickFolder(
-      `${plan.id} wasn't found on the connected drives — choose its session folder`);
-    if (!folder) return;
     try {
-      const d = await call('detect_structure', { root: folder }, { label: 'Reading session' });
-      paths = [d.session_path || folder];
+      paths = await pickClipSession(
+        `${plan.id} wasn't found on the connected drives — choose its session folder`, informal);
     } catch (e) { toast(scheduleError(e), 'err'); return; }
+    if (!paths.length) return;
   }
   if (typeof syncProtect === 'function') await syncProtect(s, row);
   // The row takes its duration, clips and cameras from the folder as it is now.
-  try {
-    const res = await call('schedule_scan', { root: parentDir(paths[0]) });
-    SCHEDULE.applyScan(s.sessions, s.starts, res.sessions);
-  } catch (_) { /* filled again when the copy finishes */ }
+  const read = await scheduleReadStats(row, paths.map(session_path => ({ session_path })));
+  if (read.stats) scheduleApplyStats(row, read);
   row.startedAt = row.startedAt || new Date().toISOString();
   scheduleHoldNumbers(s);
   scheduleRemember();
@@ -929,6 +926,30 @@ async function scheduleRefreshFiled(plan) {
   const lists = ((state.schedules && state.schedules.items) || []).filter((s) => s && Array.isArray(s.sessions) && !s.busy);
   if (state.schedule && Array.isArray(state.schedule.sessions) && !lists.includes(state.schedule)) lists.push(state.schedule);
   if (!lists.length) return 0;
+  if (state.clipsOnly && !isInformal()) {
+    // A Sources run has no row key. Use the actual filed session and match
+    // its job, date and M/E marker without scanning other sessions.
+    const read = await scheduleReadStats({ type: 'Formal' }, plan.targets || []);
+    const hit = read.stats;
+    if (!hit?.project || !hit.tag) return 0;
+    let updated = 0;
+    for (const s of lists) {
+      const nums = SCHEDULE.assignNumbers(s.sessions, s.starts);
+      const matches = s.sessions.filter(row => {
+        const n = nums.get(row.key);
+        return row.type === 'Formal' && String(n?.folder) === hit.project
+          && String(n.session).toUpperCase() === hit.tag
+          && (!hit.date || SCHEDULE.sessionDay(row) === hit.date);
+      });
+      if (matches.length !== 1) continue;
+      scheduleApplyStats(matches[0], read);
+      matches[0].backedUp ||= new Date().toISOString();
+      s.saved = null;
+      updated++;
+    }
+    if (updated) scheduleRemember();
+    return updated;
+  }
   const jobs = [...new Set(scheduleDurationOrder(plan.targets || []).map((t) => parentDir(t.session_path)).filter(Boolean))];
   const seen = new Set();
   let filled = 0;

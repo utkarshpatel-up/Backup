@@ -185,3 +185,65 @@ test('incomplete runs cannot advance and cancelled checks render safely', () => 
   assert.match(run('renderPairVerify()'), /cancelled/);
   assert.match(run('runLabel({verify:"balanced",items:[{verification:"balanced"}]})'), /sampled/);
 });
+
+for (const both of [true, false]) test('Clips only with two loaded sources plans only the confirmed destinations: both=' + both, async () => {
+  const run = setup();
+  await run(`
+    state.backupType = 'formal';
+    state.sources = [{path:'E:/', role:'prores'}, {path:'F:/', role:'h265'}];
+    const first = 'E:/3082 Dt-17 Dec 2026/Event E. Dt-17-Dec-26';
+    const twin = first.replace('E:', 'F:');
+    let picks = 0;
+    window.api.pickFolder = async () => { picks++; return first; };
+    window.api.confirm = async ({confirmLabel}) => confirmLabel === 'Both drives' && ${both};
+    call = async (method, p) => {
+      if (method === 'list_volumes') return {volumes:state.sources};
+      if (method === 'sole_formal_session') return {session_path:null};
+      if (method === 'detect_structure') return {session_path:first};
+      if (method === 'schedule_find_sessions' && p.strict && p.roots.join() === 'F:/')
+        return {found:[{session_path:twin}]};
+      throw Error(method);
+    };
+    finishClipsOnlyEntry = async () => {state.clipsOnly = true;};
+    state.extraFiles['E:/'] = [{path:'D:/card.MP4',name:'card.MP4',manual:true}];
+    state.assign = {'D:/card.MP4':1};
+    enterClipsOnly();
+  `);
+  assert.equal(run('picks'), 1);
+  assert.equal(run('clipsOnlyReady()'), true);
+  const targets = run('buildSpec().targets');
+  assert.equal(targets.length, both ? 2 : 1);
+  assert.equal(targets[0].session_source, run('first'));
+  if (both) assert.equal(targets[1].session_source, run('twin'));
+  for (const t of targets) {
+    assert.equal(t.cams[1][0], 'D:/card.MP4');
+    assert.equal(t.masters.length, 0);
+  }
+});
+
+test('Clips only suggests the sole existing session and skips the picker on acceptance', async () => {
+  const run = setup();
+  await run(`
+    state.backupType = 'formal';
+    state.sources = [{path:'E:/', role:'prores'}];
+    window.api.confirm = async () => true;
+    call = async method => method === 'list_volumes' ? {volumes:state.sources} : {session_path:'E:/Job/First'};
+    finishClipsOnlyEntry = async () => {state.clipsOnly = true;};
+    enterClipsOnly();
+  `);
+  assert.equal(run('clipsOnlySessions()[0]'), 'E:/Job/First');
+});
+
+test('informal Clips only uses a single chosen folder without looking for a twin', async () => {
+  const run = setup();
+  await run(`
+    state.backupType = 'informal';
+    window.api.pickFolder = async () => 'G:/Job/Only';
+    let methods = [];
+    call = async method => { methods.push(method); return {}; };
+    finishClipsOnlyEntry = async () => {state.clipsOnly = true;};
+    enterClipsOnly();
+  `);
+  assert.equal(run('methods.join()'), 'detect_structure');
+  assert.equal(run('clipsOnlySessions().join()'), 'G:/Job/Only');
+});

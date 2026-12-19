@@ -189,3 +189,22 @@ def test_session_duration_fallback(tmp_path, monkeypatch):
     assert master_sheet.session_stats(tmp_path, "Informal")["seconds"] == 8.9
     monkeypatch.setattr(probe, "probe", lambda path: SimpleNamespace(duration=4))
     assert master_sheet.session_stats(tmp_path, "Informal")["seconds"] == 9
+
+
+def test_clips_only_avoids_conflicting_or_ambiguous_sessions(tmp_path):
+    job = "3082 Dt-17 Dec 2026"
+    event = "Event E. Dt-17-Dec-26"
+    root = tmp_path / "drive"
+    morning = root / job / "Event M. Dt-17-Dec-26"
+    morning.mkdir(parents=True)
+    assert master_sheet.sole_formal_session(str(root)) == str(morning)
+    assert not master_sheet.find_sessions([root], job, event, strict=True)
+    evening = root / job / "Edited E. Dt-17-Dec-26"
+    evening.mkdir()
+    assert master_sheet.sole_formal_session(str(root)) is None
+    assert master_sheet.find_sessions([root], job, event, strict=True)[0]["session_path"] == str(evening)
+    (root / job / "Another E. Dt-17-Dec-26").mkdir()
+    assert not master_sheet.find_sessions([root], job, event, strict=True)
+    make_wav(evening / "master.wav", 10)
+    stats = master_sheet.session_stats(evening, "Formal")
+    assert (stats["project"], stats["tag"], stats["date"]) == ("3082", "E", "2026-12-17")

@@ -176,8 +176,14 @@ def session_stats(root: str, kind: str) -> dict:
 
     if not clips:
         raise ValueError(f"No {'master ' if kind == 'Formal' else ''}clips found in {session}")
-    return {"clips": clips, "cams": len(cameras), "unknown": unknown,
-            "seconds": None if unknown else round(seconds, 2)}
+    stats = {"clips": clips, "cams": len(cameras), "unknown": unknown,
+             "seconds": None if unknown else round(seconds, 2)}
+    job = PROJECT_DIR_RE.match(session.parent.name)
+    if job:
+        day, tag = structure._date_and_tag(session.name)
+        stats.update(project=job.group(1), tag=tag, date=day.isoformat() if day else None,
+                     number=_session_number(session.name) or 1)
+    return stats
 
 
 def scan(root: str, extensions=None, progress=None) -> list[dict]:
@@ -393,7 +399,30 @@ def _job_folders(root: Path, number: str):
     return []
 
 
-def find_sessions(roots: list, job: str, session: str) -> list[dict]:
+def sole_formal_session(root: str):
+    """Suggest a folder only when the source contains one tagged session."""
+    found = None
+    # Check job folders only. Avoid walking camera cards or unrelated archives.
+    source = Path(root)
+    if PROJECT_DIR_RE.match(source.parent.name) and structure._date_and_tag(source.name)[1]:
+        return str(source) if source.is_dir() else None
+    try:
+        jobs = [source] if PROJECT_DIR_RE.match(source.name) else (
+            p for p in source.iterdir() if PROJECT_DIR_RE.match(p.name) and p.is_dir())
+        for job in jobs:
+            for folder in job.iterdir():
+                if folder.name.startswith(".") or not structure._date_and_tag(folder.name)[1]:
+                    continue
+                if folder.is_dir():
+                    if found is not None:
+                        return None
+                    found = str(folder)
+    except OSError:
+        return None
+    return found
+
+
+def find_sessions(roots: list, job: str, session: str, strict=False) -> list[dict]:
     """The copies of one session folder across `roots` (the connected drives):
     the job folder numbered like `job`, and inside it the session matching
     `session` — by name (ignoring Dur-/Clips- and a leading index), else by its
@@ -404,7 +433,7 @@ def find_sessions(roots: list, job: str, session: str) -> list[dict]:
         raise ValueError(f"“{job}” is not a job folder name (NNNN Dt-DD Mon YYYY).")
     number = m.group(1)
     want_key = structure._session_key(session)
-    _, want_tag = structure._date_and_tag(session)
+    want_date, want_tag = structure._date_and_tag(session)
     want_num = _session_number(session)
     out = []
     for root in roots or []:
@@ -417,6 +446,18 @@ def find_sessions(roots: list, job: str, session: str) -> list[dict]:
                             if c.is_dir() and not c.name.startswith(".") and not _is_cam_folder(c.name)]
             except OSError:
                 continue
+            if strict:
+                # Never offer a different day or a different M/E session merely
+                # because it is the only folder on this drive.
+                if want_date:
+                    sessions = [c for c in sessions
+                                if structure._date_and_tag(c.name)[0] in (None, want_date)]
+                exact = [c for c in sessions if structure._session_key(c.name) == want_key]
+                if not exact and want_tag:
+                    exact = [c for c in sessions if structure._date_and_tag(c.name)[1] == want_tag]
+                if len(exact) != 1:
+                    continue
+                sessions = exact
             pick = next((c for c in sessions if structure._session_key(c.name) == want_key), None)
             if pick is None and want_tag:
                 pick = next((c for c in sessions if structure._date_and_tag(c.name)[1] == want_tag), None)

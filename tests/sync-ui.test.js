@@ -449,3 +449,50 @@ test('unreadable unchanged folder does not mark a pending session as backed up',
   assert.equal(f.calls.some(c => c[0] === 'commit'), false);
   assert.equal(f.calls.at(-1)[2], 'warn');
 });
+
+test('formal Clips only uses the same destination choice after automatic or manual discovery', async () => {
+  for (const automatic of [true, false]) {
+    const f = readbackFixture();
+    const row = f.state.schedule.sessions[0];
+    Object.assign(row, {type:'Formal', session:'E', folder:3082});
+    const call = f.c.call;
+    f.c.call = async (method, p) => {
+      if (method === 'schedule_find_sessions') {
+        assert.equal(p.strict, true);
+        return { found: automatic ? [{session_path:'/job/final'}, {session_path:'/other/copy'}] : [] };
+      }
+      return call(method, p);
+    };
+    let picked = 0, chosen;
+    f.c.pickClipSession = async (title, informal) => {
+      assert.equal(informal, false);
+      picked++;
+      return ['/job/final'];
+    };
+    f.c.chooseClipCopies = async (a, b) => {
+      assert.equal(b, '/other/copy');
+      return [a];
+    };
+    f.c.setBackupType = () => {};
+    f.c.clipsOnlyInto = async paths => { chosen = [...paths]; };
+    await f.run('scheduleClipsOnlyInner(1)');
+    assert.equal(picked, automatic ? 0 : 1);
+    assert.deepEqual(chosen, ['/job/final']);
+    assert.equal(row.clips, 2);
+    await f.run('scheduleFlush()');
+  }
+});
+
+test('formal clips from Sources refresh only the matching dated session', async () => {
+  const f = readbackFixture();
+  f.state.clipsOnly = true;
+  f.c.isInformal = () => false;
+  const [row, other] = f.state.schedule.sessions;
+  Object.assign(row, {type:'Formal', session:'E', folder:3082});
+  Object.assign(other, {type:'Formal', session:'M', folder:3082});
+  f.c.call = async () => ({project:'3082', tag:'E', date:row.date, seconds:60, clips:1, cams:3});
+  assert.equal(await f.run("scheduleRefreshFiled({targets:[{session_path:'/job/final'}]})"), 1);
+  assert.equal(row.cameras, 3);
+  assert.equal(other.cameras, 4);
+  await f.run('scheduleFlush()');
+});

@@ -4,6 +4,11 @@ Each release's section is what the app shows under "What's new" when it offers t
 update. Add a `## <version>` section here before pushing the version tag (see
 [docs/RELEASING.md](docs/RELEASING.md)); the release build stops if it is missing.
 
+## 2.2.3
+
+- **Repair a schedule row without recopying.** Choose “Rename backed-up folder to this row” and select the existing session. AV Backup refreshes duration, clip count and camera count even when the name already matches. Backups started from a row also read the finished session directly. A warning appears if a clip duration is unavailable.
+- **Add camera clips to one or both formal backups.** From Event schedule or Sources, Clips only looks for the matching copy on another drive. If you need to select a folder, pick the first session once. Review the paths and choose “Both drives” or “Only this one”. Informal backups still use one destination.
+
 ## 2.2.2
 
 - **Mac backups to exFAT drives.** Fixed an error that could stop a master move or prevent a copied clip from reaching its final name.
